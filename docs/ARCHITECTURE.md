@@ -1,96 +1,97 @@
-# Architecture
+# Arquitetura
 
-A local, single-user desktop tool made of small cooperating processes. Everything runs on `127.0.0.1`; state is plain JSON
-files inside each project folder, so any part can be restarted without losing work.
+Ferramenta local, de usuário único, feita de pequenos processos que cooperam. Tudo roda em `127.0.0.1`; o estado fica em arquivos JSON simples dentro de
+cada projeto, então qualquer parte pode ser reiniciada sem perder trabalho.
 
-## Components
+## Componentes
 
-| Component | File | Responsibility |
+| Componente | Arquivo | Responsabilidade |
 |---|---|---|
-| Tray launcher | `interface/lancador/PhotogrammetryStudio.cs` | C# (.NET Framework 4, compiled with the `csc.exe` that ships with Windows). Starts the server with ODM's Python without a console window, opens the browser, keeps a tray icon, enforces a single instance, shows a notification when a processing ends, offers to install ODM on first run |
-| HTTP server | `interface/servidor.py` | `ThreadingHTTPServer` on `127.0.0.1:8765`. Static UI, JSON API, project state, EXIF reading, control-point import and target prediction, area-of-interest geometry, parameter planning, tiles of the orthophoto |
-| Executor | `interface/executor.py` | Runs ODM detached from the server, parses its output into stage timings, handles cancellation, then runs the post-processing steps (cloth-simulation DTM, resampling, SIRGAS label) |
-| Time model | `interface/estimativa.py` | Per-stage time model, calibrated with the real times of each finished run, and a live forecast that corrects the remaining stages from the ones already done |
-| Accuracy | `interface/precisao.py` | Triangulates marked points from the adjusted cameras and evaluates them (PEC-PCD, bias, outliers, coverage). Runs as a subprocess because it loads the whole reconstruction |
-| Report | `interface/relatorio.py` | PDF report with fpdf2 and matplotlib |
-| UI | `interface/web/` | One HTML page, vanilla JavaScript (no build step), Leaflet for maps; a canvas viewer for marking control points |
-| Installer | `setup/` | Inno Setup script (per-user, no admin rights) and the release script |
+| Lançador na bandeja | `interface/lancador/PhotogrammetryStudio.cs` | C# (.NET Framework 4, compilado com o `csc.exe` que vem no Windows). Inicia o servidor com o Python do ODM sem janela de console, abre o navegador, mantém o ícone na bandeja, garante instância única, avisa quando um processamento termina e oferece instalar o ODM na primeira execução |
+| Servidor HTTP | `interface/servidor.py` | `ThreadingHTTPServer` em `127.0.0.1:8765`. Interface estática, API JSON, estado do projeto, leitura de EXIF, importação de pontos de controle e previsão dos alvos, geometria da área de interesse, planejamento de parâmetros, blocos (tiles) do ortomosaico |
+| Executor | `interface/executor.py` | Roda o ODM desvinculado do servidor, interpreta a saída em tempos por etapa, trata o cancelamento e depois executa os pós-processamentos (MDT por simulação de tecido, reamostragem, rótulo SIRGAS) |
+| Modelo de tempo | `interface/estimativa.py` | Modelo de tempo por etapa, calibrado com os tempos reais de cada processamento concluído, e previsão ao vivo que corrige as etapas restantes a partir das já feitas |
+| Precisão | `interface/precisao.py` | Triangula os pontos marcados a partir das câmeras ajustadas e os avalia (PEC-PCD, tendência, anômalos, cobertura). Roda como subprocesso porque carrega a reconstrução inteira |
+| Relatório | `interface/relatorio.py` | Relatório PDF com fpdf2 e matplotlib |
+| Interface | `interface/web/` | Uma página HTML, JavaScript puro (sem etapa de build), Leaflet nos mapas; visor em canvas para marcar pontos de controle |
+| Instalador | `setup/` | Script Inno Setup (por usuário, sem direitos de administrador) e script de publicação |
 
-## Why the executor is a separate process
+## Por que o executor é um processo separado
 
-Closing the interface kills the server's process tree, and a processing can take hours. The server therefore only **writes a request**
-(`studio_execucao.json`) and starts `executor.py --lancar`, which immediately spawns a copy of itself with `--rodar` and exits. The copy is created
-outside the parent's job object (`CREATE_BREAKAWAY_FROM_JOB`, falling back to a new process group), so it survives the server. It holds the
-computer awake with `SetThreadExecutionState` while it runs.
+Fechar a interface mata a árvore de processos do servidor, e um processamento pode levar horas. Por isso o servidor apenas **grava um pedido**
+(`studio_execucao.json`) e inicia `executor.py --lancar`, que cria imediatamente uma cópia de si mesmo com `--rodar` e sai. A cópia é criada fora do
+objeto de trabalho (job object) do processo pai (`CREATE_BREAKAWAY_FROM_JOB`, com grupo de processos novo como alternativa), então sobrevive ao servidor.
+Enquanto roda, mantém o computador acordado com `SetThreadExecutionState`.
 
 ```mermaid
 sequenceDiagram
-  participant UI as Browser
-  participant S as Server
-  participant X as Executor (detached)
+  participant UI as Navegador
+  participant S as Servidor
+  participant X as Executor (desvinculado)
   participant O as ODM (run.bat)
   UI->>S: POST /api/projeto/x/processar
-  S->>S: validate (≥3 control points, one run at a time), plan arguments
-  S->>X: write studio_execucao.json, start executor --lancar
-  X->>O: spawn run.bat with a cleaned environment
-  loop every few seconds
-    O-->>X: log lines ("Running <stage> stage")
-    X-->>X: update studio_status.json, processamento.log
+  S->>S: valida (≥3 pontos de controle, um processamento por vez), planeja os argumentos
+  S->>X: grava studio_execucao.json, inicia o executor --lancar
+  X->>O: inicia o run.bat com ambiente limpo
+  loop a cada poucos segundos
+    O-->>X: linhas do log ("Running <etapa> stage")
+    X-->>X: atualiza studio_status.json e processamento.log
     UI->>S: GET /api/projeto/x/progresso
-    S-->>UI: stage, % (time-based), remaining, CPU/GPU/RAM/disk
+    S-->>UI: etapa, % (por tempo), restante, CPU/GPU/RAM/disco
   end
   O-->>X: "ODM app finished"
-  X->>X: post-processing, record real times for the estimator
+  X->>X: pós-processamento, registra os tempos reais para o estimador
 ```
 
-**Identity, not just a PID.** `studio_status.json` stores the executor's PID *and* its creation time, so a reused PID after a reboot is not
-mistaken for a live run; a status that says "running" but whose process is gone is rewritten as *interrupted*, and the run can be resumed from
-the stage where it stopped. **Cancel** is a file (`studio_cancelar`) that the executor polls every second before killing ODM's process tree.
-**Success** is not ODM's exit code (`run.bat` always returns 0) but the presence of its final line.
+**Identidade, não só PID.** O `studio_status.json` guarda o PID do executor *e* o instante de criação do processo; assim, um PID reaproveitado depois de uma
+reinicialização não é confundido com um processamento vivo. Um estado "em andamento" cujo processo não existe mais é reescrito como *interrompido*, e o
+processamento pode ser retomado da etapa em que parou. **Cancelar** é um arquivo (`studio_cancelar`) que o executor consulta a cada segundo antes de
+encerrar a árvore de processos do ODM. **Sucesso** não é o código de saída do ODM (o `run.bat` sempre devolve 0), e sim a presença da última linha do log.
 
-## Files in a project
+## Arquivos de um projeto
 
-| File | Written by | Content |
+| Arquivo | Gravado por | Conteúdo |
 |---|---|---|
-| `studio.json` | server | state: control points, marks, area of interest, parameters, checks |
-| `studio_fotos.json` | server | cached EXIF/XMP of every photo (position, height, gimbal, RTK) |
-| `studio_execucao.json` | server | the request for the executor (ODM arguments, photos to exclude, post-processing plan) |
-| `studio_status.json` | executor | state, stage timings, PIDs, last log line |
-| `studio_historico.json` | executor | one summary per run |
-| `studio_desfazer.json` | server | undo/redo stack of the control-point edits |
-| `studio_precisao.json` | accuracy subprocess | last accuracy analysis, with a key that detects stale results |
-| `processamento.log`, `gcp_list.txt`, `odm_*` | ODM | ODM's own output and inputs |
+| `studio.json` | servidor | estado: pontos de controle, marcações, área de interesse, parâmetros, checagens |
+| `studio_fotos.json` | servidor | EXIF/XMP em cache de todas as fotos (posição, altura, gimbal, RTK) |
+| `studio_execucao.json` | servidor | o pedido para o executor (argumentos do ODM, fotos a excluir, plano de pós-processamento) |
+| `studio_status.json` | executor | estado, tempos por etapa, PIDs, última linha do log |
+| `studio_historico.json` | executor | um resumo por processamento |
+| `studio_desfazer.json` | servidor | pilha de desfazer/refazer das edições de pontos de controle |
+| `studio_precisao.json` | subprocesso de precisão | última análise de precisão, com chave que detecta resultado desatualizado |
+| `processamento.log`, `gcp_list.txt`, `odm_*` | ODM | saída e entradas do próprio ODM |
 
-## Where projects live
+## Onde ficam os projetos
 
-By default under one projects folder. A project can live anywhere: `studio_projetos_externos.json` (kept in the projects folder, which the uninstaller keeps) maps
-a project name to its folder, and `servidor.pasta(projeto, ...)` is the single place that resolves a path. ODM is always given the *parent folder + name*, so moved
-projects need no special case. Moving across disks copies, verifies every file by size, switches the reference, and only then deletes the old folder; absolute paths that
-ODM wrote into small text files are rewritten. Availability checks of external folders have a 3-second deadline, because a disconnected network drive can block
-`os.path.isdir` for a long time.
+Por padrão, numa única pasta de projetos. Um projeto pode ficar em qualquer lugar: o `studio_projetos_externos.json` (guardado na pasta de projetos, que o
+desinstalador preserva) liga o nome do projeto à sua pasta, e `servidor.pasta(projeto, ...)` é o único lugar que resolve um caminho. O ODM sempre recebe
+*pasta-mãe + nome*, então projetos movidos não exigem caso especial. Mover entre discos copia, confere cada arquivo pelo tamanho, troca a referência e só
+então apaga a pasta antiga; caminhos absolutos que o ODM gravou em arquivos de texto pequenos são reescritos. A verificação de disponibilidade de pastas
+externas tem prazo de 3 segundos, porque uma unidade de rede desconectada pode bloquear o `os.path.isdir` por muito tempo.
 
-## API in brief
+## API em resumo
 
-JSON over HTTP, all under `/api`. Global: `projetos` (list/create), `projetos/vincular`, `escolher` (native Windows file dialogs), `maquina`, `sistema`, `espaco`,
-`versao`, `atualizacao`, `processamentos`. Per project, `/api/projeto/<name>/…`: state, `parametros`, `estimativa`, `processar`, `cancelar`, `progresso`, `log`,
-`resultados`, `precisao`, `relatorio`, `gcp/*` (import, mark, role, export, clear), `roi`, `candidatos`, `foto`/`miniatura`, `orto/tiles/z/x/y.png`,
-`checagem`, and the management actions `renomear`, `duplicar`, `mover`, `localizar`, `limpar`, `excluir`, `adicionar_fotos`, `abrir`.
+JSON sobre HTTP, tudo sob `/api`. Globais: `projetos` (listar/criar), `projetos/vincular`, `escolher` (diálogos nativos de arquivo do Windows), `maquina`,
+`sistema`, `espaco`, `versao`, `atualizacao`, `processamentos`. Por projeto, `/api/projeto/<nome>/…`: estado, `parametros`, `estimativa`, `processar`,
+`cancelar`, `progresso`, `log`, `resultados`, `precisao`, `relatorio`, `gcp/*` (importar, marcar, papel, exportar, limpar), `roi`, `candidatos`,
+`foto`/`miniatura`, `orto/tiles/z/x/y.png`, `checagem`, e as ações de gerenciamento `renomear`, `duplicar`, `mover`, `localizar`, `limpar`, `excluir`,
+`adicionar_fotos`, `abrir`.
 
-## Safety notes
+## Notas de segurança
 
-- The server binds to `127.0.0.1` and has no authentication: it is a single-user desktop tool. Project names are validated by a strict regular expression, and
-  opening a file from the UI resolves the real path and refuses anything outside the project folder.
-- Deleting a project sends the folder to the Recycle Bin. For a project stored on a removable or network drive (which has no Recycle Bin) the app never deletes the
-  files: it only removes the project from its list and tells the user where the folder remains.
-- Downloads (ODM) are checked against the SHA-256 published by GitHub and the publisher's code signature before being run.
+- O servidor escuta em `127.0.0.1` e não tem autenticação: é uma ferramenta de uso individual no computador. Os nomes de projeto são validados por uma
+  expressão regular estrita, e abrir um arquivo pela interface resolve o caminho real e recusa qualquer coisa fora da pasta do projeto.
+- Excluir um projeto envia a pasta para a Lixeira. Para um projeto em unidade removível ou de rede (que não tem Lixeira), o programa nunca apaga os
+  arquivos: só tira o projeto da lista e informa onde a pasta permanece.
+- Os downloads (ODM) são conferidos com o SHA-256 publicado pelo GitHub e com a assinatura de código do editor antes de serem executados.
 
-## Packaging and releases
+## Empacotamento e versões
 
-`setup/PhotogrammetryStudio.iss` builds a per-user installer (Brazilian Portuguese wizard, projects folder suggested on the disk with the most free space, ODM
-installation as an optional task, uninstaller that keeps the projects). `setup/publicar_versao.ps1` compiles the launcher and the installer, commits and tags, and
-creates the releases. The app checks this repository's latest GitHub release for a newer version at most every six hours.
+`setup/PhotogrammetryStudio.iss` gera um instalador por usuário (assistente em português do Brasil, pasta de projetos sugerida no disco com mais espaço livre,
+instalação do ODM como tarefa opcional, desinstalador que preserva os projetos). `setup/publicar_versao.ps1` compila o lançador e o instalador, cria o
+commit e a etiqueta e publica a versão. O programa consulta a última versão publicada neste repositório no GitHub, no máximo a cada seis horas.
 
-## Tests
+## Testes
 
-`tests/` uses `unittest` with synthetic data. `tests/ambiente.py` points the server at a temporary projects folder for each test. `tests/test_http.py` starts the
-real `ThreadingHTTPServer` on a free port. The same suite runs in GitHub Actions on Windows.
+A pasta `tests/` usa `unittest` com dados sintéticos. `tests/ambiente.py` aponta o servidor para uma pasta de projetos temporária a cada teste. O
+`tests/test_http.py` sobe o `ThreadingHTTPServer` real numa porta livre. A mesma suíte roda no GitHub Actions, no Windows.

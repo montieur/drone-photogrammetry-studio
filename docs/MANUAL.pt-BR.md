@@ -1,4 +1,4 @@
-> Manual completo em português. O [README principal](../README.md) (em inglês) resume o projeto; o [resumo em português](../README.pt-BR.md) está na raiz.
+> Manual completo. Para uma visão geral do projeto, veja o [README](../README.md); as decisões técnicas estão em [Notas de engenharia](ENGINEERING-NOTES.md).
 
 <div align="center">
 
