@@ -1,0 +1,17 @@
+# OpenDroneMap instalado (≈ 3 GB) e instalador: use instalar_odm.ps1
+/app/
+/instalador/
+
+# Projetos de voo (fotos, resultados) ficam só na máquina
+/projetos/
+
+# Arquivos gerados durante o uso
+/interface/servidor.log
+/interface/desempenho.json
+__pycache__/
+*.pyc
+*.tmp
+
+# Executável compilado: vai como anexo da Release, não no código
+/Drone Photogrammetry Studio.exe
+/dist/

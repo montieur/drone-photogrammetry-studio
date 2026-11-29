@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drone Photogrammetry Studio</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="/estilo.css">
+</head>
+<body>
+<header class="topo">
+  <div class="marca"><img src="/logo.png" alt="Drone Photogrammetry Studio"><div class="produto-nome"><strong>Fotogrametria <span id="versao" class="versao"></span></strong><small>processamento de voos com ODM</small></div></div>
+  <div class="topo-dir">
+    <a id="avisoAtualizacao" class="indicador novo" target="_blank" hidden></a>
+    <button id="indicadorProc" class="indicador" hidden></button>
+    <div id="projetoAtual" class="projeto-atual"></div>
+  </div>
+</header>
+
+<div class="layout">
+  <nav class="passos" id="passos">
+    <button data-passo="1"><span>1</span>Projeto</button>
+    <button data-passo="2"><span>2</span>Fotos e área</button>
+    <button data-passo="3"><span>3</span>Pontos de controle</button>
+    <button data-passo="4"><span>4</span>Parâmetros</button>
+    <button data-passo="5"><span>5</span>Processamento</button>
+    <button data-passo="6"><span>6</span>Resultados</button>
+  </nav>
+
+  <main>
+    <!-- 1. Projeto -->
+    <section id="p1" class="painel">
+      <h1>1. Projeto</h1>
+      <p class="ajuda">Escolha um projeto, ou crie um novo a partir da pasta com as fotos do drone. Use os botões de cada projeto para renomear, duplicar, adicionar fotos, limpar resultados ou excluir.</p>
+      <div id="listaProjetos" class="cards"></div>
+      <p class="dica" style="margin:6px 0 14px">Projetos podem ficar em outro disco: use <b>Mover…</b> no projeto. Para abrir um projeto que já está em
+        outra pasta (ex.: cópia de um colega), <button class="link" id="btVincular">📂 abra a pasta do projeto</button>.</p>
+      <details class="caixa ficha" id="fichaMaquina"><summary><b>Esta máquina</b> <span id="fichaResumo" class="dica"></span></summary><div id="fichaItens"></div></details>
+      <div class="caixa">
+        <h2>Novo projeto</h2>
+        <div class="form">
+          <label class="largo">Fotos do voo <input id="novaOrigem" placeholder="Escolha a pasta ou as fotos pelos botões ao lado, ou cole o caminho da pasta"></label>
+          <button id="btEscolherPasta">📁 Escolher pasta…</button>
+          <button id="btEscolherFotos">🖼 Escolher fotos…</button>
+        </div>
+        <div id="infoOrigem" class="nota"></div>
+        <div class="form" style="margin-top:10px">
+          <label class="largo">Onde criar o projeto <input id="novoLocal" placeholder="pasta padrão dos projetos"></label>
+          <button id="btEscolherLocal">📁 Escolher local…</button>
+          <button id="btLocalPadrao" class="sec">Pasta padrão</button>
+        </div>
+        <div id="infoLocal" class="nota"></div>
+        <div class="form" style="margin-top:10px">
+          <label>Nome do projeto <input id="novoNome" placeholder="ex.: cidade_2026_08"></label>
+          <button class="primario" id="btCriar">Criar projeto</button>
+        </div>
+        <div id="importacao" class="nota"></div>
+      </div>
+    </section>
+
+    <!-- 2. Fotos e área de interesse -->
+    <section id="p2" class="painel">
+      <h1>2. Fotos do voo e área de interesse</h1>
+      <p class="ajuda">Confira o voo e, se quiser processar só um trecho, desenhe a área de interesse no mapa. Só a área desenhada entra nos produtos, e as fotos que não a enxergam ficam de fora (processa mais rápido).</p>
+      <div id="resumoFotos" class="metricas"></div>
+      <div class="caixa barra-roi">
+        <div>
+          <b>Área de interesse</b>
+          <span id="roiInfo" class="dica"></span>
+        </div>
+        <div class="acoes esquerda sem-margem">
+          <button id="btRoiDesenhar">Desenhar área</button>
+          <button id="btRoiConcluir" class="primario" hidden>Concluir área</button>
+          <button id="btRoiCancelar" hidden>Cancelar desenho</button>
+          <button id="btRoiLimpar" class="perigo" hidden>Remover área</button>
+        </div>
+      </div>
+      <div id="dicaRoi" class="dica" hidden>Clique no mapa para adicionar vértices. Arraste um vértice para ajustar; clique com o botão direito num vértice para apagá-lo. Depois clique em <b>Concluir área</b>.</div>
+      <div id="mapaFotos" class="mapa"></div>
+      <div class="acoes"><button class="primario" data-ir="3">Próximo: pontos de controle →</button></div>
+    </section>
+
+    <!-- 3. GCP -->
+    <section id="p3" class="painel">
+      <h1>3. Pontos de controle</h1>
+      <p class="ajuda">Importe o arquivo de coordenadas e marque o centro de cada alvo nas fotos. Recomendado: 5 ou mais fotos por ponto.
+        Depois das primeiras marcações a interface corrige o GPS do drone e passa a prever a posição dos alvos com mais precisão.</p>
+      <div class="caixa">
+        <div class="form linha">
+          <label class="largo">Arquivo de pontos <input id="arqGcp" placeholder="ex.: D:\gnss\levantamento\pontos.txt"></label>
+          <button id="btProcurarGcp">📄 Procurar…</button>
+          <label>Sistema de coordenadas
+            <select id="epsg">
+              <option value="auto" selected>Detectar automaticamente</option>
+              <option value="31978">SIRGAS 2000 / UTM 18S (31978)</option>
+              <option value="31979">SIRGAS 2000 / UTM 19S (31979)</option>
+              <option value="31980">SIRGAS 2000 / UTM 20S (31980)</option>
+              <option value="31981">SIRGAS 2000 / UTM 21S (31981)</option>
+              <option value="31982">SIRGAS 2000 / UTM 22S (31982)</option>
+              <option value="31983">SIRGAS 2000 / UTM 23S (31983)</option>
+              <option value="31984">SIRGAS 2000 / UTM 24S (31984)</option>
+              <option value="31985">SIRGAS 2000 / UTM 25S (31985)</option>
+              <option value="4674">SIRGAS 2000 geográficas — lat/lon (4674)</option>
+              <option value="4326">WGS 84 geográficas — lat/lon (4326)</option>
+              <option value="outro">Outro código EPSG…</option>
+            </select>
+          </label>
+          <label id="lblEpsgOutro" hidden>Código EPSG <input id="epsgOutro" placeholder="ex.: 31984" size="8"></label>
+          <button class="primario" id="btImportar">Importar</button>
+        </div>
+        <div class="dica" style="margin-top:8px">Aceita: TXT, CSV, TSV (qualquer separador, com ou sem cabeçalho, vírgula ou ponto decimal), Excel .xlsx, LibreOffice .ods,
+          KML/KMZ, GeoJSON, GPX, Shapefile, GeoPackage, DXF e o gcp_list.txt do ODM/WebODM (traz também as marcações).
+          Coordenadas UTM ou geográficas (graus decimais ou G°M'S"). Colunas N/E invertidas são corrigidas automaticamente.</div>
+        <div id="avisosGcp" class="nota"></div>
+      </div>
+      <div class="barra-ferramentas">
+        <button id="btDesfazer" title="Ctrl+Z" disabled>↶ Desfazer</button>
+        <button id="btRefazer" title="Ctrl+Y" disabled>↷ Refazer</button>
+        <span class="sep"></span>
+        <button id="btNovoPonto">+ Adicionar ponto</button>
+        <label class="chk"><input type="checkbox" id="chkForaRoi"> mostrar pontos fora da área de interesse</label>
+        <span class="espaco"></span>
+        <a id="lnkExpGcp" class="botao-link">Exportar gcp_list.txt</a>
+        <a id="lnkExpCsv" class="botao-link">Exportar pontos (CSV)</a>
+      </div>
+      <div class="gcp-grade">
+        <div>
+          <table class="tabela" id="tabPontos"></table>
+          <div id="mapaGcp" class="mapa baixo"></div>
+        </div>
+        <div id="areaMarcacao" class="caixa">
+          <p class="vazio">Selecione um ponto na tabela para marcar.</p>
+        </div>
+      </div>
+      <div class="acoes"><button class="primario" data-ir="4">Próximo: parâmetros →</button></div>
+    </section>
+
+    <!-- 4. Parâmetros -->
+    <section id="p4" class="painel">
+      <h1>4. Parâmetros</h1>
+      <p class="ajuda">Escolha o nível de qualidade e os produtos. Os ajustes de memória e processador desta máquina já estão aplicados.</p>
+      <div class="perfis" id="perfis">
+        <label class="perfil"><input type="radio" name="perfil" value="rapido"><strong>Rápido</strong><span>Só ortomosaico, sem nuvem densa nem 3D. Para conferência em campo.</span></label>
+        <label class="perfil"><input type="radio" name="perfil" value="padrao"><strong>Padrão</strong><span>Ortomosaico, MDS/MDT, nuvem de pontos e modelo 3D. Uso geral.</span></label>
+        <label class="perfil"><input type="radio" name="perfil" value="alta"><strong>Alta qualidade</strong><span>Entrega final. Bem mais lento; acima de ~300 fotos pode faltar memória.</span></label>
+      </div>
+      <div class="caixa">
+        <h2>Resolução dos produtos (cm por pixel)</h2>
+        <div class="form">
+          <label>Ortomosaico <input type="number" id="resOrto" min="0.5" step="0.5" class="curto"></label>
+          <label>MDS (superfície) <input type="number" id="resMds" min="0.5" step="0.5" class="curto"></label>
+          <label>MDT (terreno) <input type="number" id="resMdt" min="0.5" step="0.5" class="curto"></label>
+          <button id="btResSugeridas">Usar sugeridas</button>
+        </div>
+        <div id="infoRes" class="dica" style="margin-top:6px"></div>
+      </div>
+      <div class="caixa opcoes">
+        <label><input type="checkbox" id="optDsm"> Gerar MDS (modelo digital de superfície)</label>
+        <label><input type="checkbox" id="optDtm"> Gerar MDT (modelo digital de terreno)</label>
+        <div class="recuo classif">
+          <label class="linha-sel">Classificação do solo para o MDT — tipo de terreno:
+            <select id="selTerreno"></select></label>
+          <div id="smrfPers" class="form" hidden>
+            <label>Janela (m) <input type="number" id="smrfWindow" step="1" class="curto"></label>
+            <label>Declividade <input type="number" id="smrfSlope" step="0.01" class="curto"></label>
+            <label>Limiar (m) <input type="number" id="smrfThreshold" step="0.05" class="curto"></label>
+            <label>Escala <input type="number" id="smrfScalar" step="0.05" class="curto"></label>
+          </div>
+          <div id="infoTerreno" class="dica"></div>
+          <label class="linha-sel">Método do MDT:
+            <select id="selMetodoMdt">
+              <option value="csf">Studio — CSF, simulação de tecido (recomendado)</option>
+              <option value="odm">ODM — SMRF</option>
+            </select></label>
+          <div class="dica">O CSF refaz a classificação do solo e o MDT no fim do processamento (cerca de 1 a 2 min). Em área urbana densa o SMRF do ODM costuma deixar quadras inteiras de telhados no MDT; o MDT do ODM fica guardado como <code>dtm_odm.tif</code> para comparação.</div>
+          <label><input type="checkbox" id="optSoloLaz"> Exportar também uma nuvem só com o solo (solo.laz)</label>
+        </div>
+        <label><input type="checkbox" id="optGcp"> Usar pontos de controle marcados</label>
+        <div id="blocoRtk" class="recuo" hidden>
+          <label><input type="checkbox" id="optRtk"> Usar as posições RTK das fotos no ajuste
+            <span class="dica">— com pontos de controle, o ajuste usa os dois (o RTK firma a geometria do bloco; os pontos, o referencial).
+            Sem pontos de controle, o RTK é a única referência.</span></label>
+          <div id="infoRtk" class="dica"></div>
+          <label>Ondulação geoidal N (m) <input type="number" id="ondulacaoN" step="0.01" class="curto" placeholder="—">
+            <span class="dica">— só para voo RTK <b>sem</b> pontos de controle: converte a altitude elipsoidal das fotos em ortométrica (H = h − N).
+            Obtenha N do hgeoHNOR2020 (IBGE) no centro da área. Deixe vazio se a altitude já for ortométrica.</span></label>
+        </div>
+        <div class="bordas">
+          <label class="linha-sel">Nitidez das bordas do ortomosaico:
+            <select id="selBordas">
+              <option value="alta">Alta — telhados e muros sem "derretimento" (recomendada)</option>
+              <option value="maxima">Máxima — o mais nítido que a máquina permitir (mais lento)</option>
+              <option value="padrao">Padrão do ODM — mais rápido, bordas arredondadas</option>
+            </select></label>
+          <div class="dica" id="infoBordas">O ortomosaico é desenhado sobre uma malha feita da nuvem de pontos. Com os limites padrão do ODM, bordas de
+            telhados saem arredondadas ("derretidas"). Este ajuste aumenta a malha e, quando o tempo permite, a resolução da nuvem.</div>
+          <label><input type="checkbox" id="optModelo3d"> Gerar também o modelo 3D texturizado
+            <span class="dica">— não influi no ortomosaico, MDS nem MDT; desligar economiza cerca de metade da texturização.</span></label>
+        </div>
+        <label><input type="checkbox" id="optRoi"> Processar só a área de interesse</label>
+        <label class="recuo"><input type="checkbox" id="optRoiFotos"> Usar só as fotos que enxergam a área (mais rápido)</label>
+        <label><input type="checkbox" id="optGpu"> Usar a placa de vídeo também no alinhamento das fotos
+          <span class="dica">— <b>não recomendado.</b> A extração na GPU ganha poucos minutos, mas gera ~2,5× mais pontos por foto (~26 mil contra 10 mil) e o alinhamento fica cerca de 3× mais lento, usando bem mais memória. Sem esta opção o ODM usa DSPSIFT no processador, que também liga melhor as fotos em áreas difíceis. A nuvem densa já usa a GPU sempre.</span></label>
+      </div>
+      <div id="resumoParam" class="nota"></div>
+      <div class="caixa estimativa" id="caixaEstimativa">
+        <div class="visor-topo"><h2>Tempo estimado</h2><span id="estTotal" class="est-total"></span></div>
+        <div id="estDetalhe"></div>
+      </div>
+      <div class="acoes"><button class="primario" id="btIrProcessar">Próximo: processar →</button></div>
+    </section>
+
+    <!-- 5. Processamento -->
+    <section id="p5" class="painel">
+      <h1>5. Processamento</h1>
+      <p class="ajuda">O processamento roda de forma independente: pode fechar o navegador ou o programa que ele continua, e o computador não entra em suspensão. Ao abrir de novo, o acompanhamento continua daqui.</p>
+      <div class="caixa">
+        <div class="acoes esquerda">
+          <button class="primario" id="btProcessar">Iniciar processamento</button>
+          <button id="btRetomar" hidden>Retomar da etapa interrompida</button>
+          <button class="perigo" id="btCancelar">Cancelar</button>
+        </div>
+        <div class="barra"><div id="barraPct"></div></div>
+        <div id="statusProc" class="status"></div>
+        <div id="resumoProc" class="metricas compacto"></div>
+      </div>
+      <div class="proc-grade">
+        <div class="caixa"><h2>Etapas</h2><table class="tabela" id="tabEtapas"></table></div>
+        <div>
+          <div class="caixa"><h2>Computador agora</h2><div id="sistemaProc" class="medidores"></div></div>
+          <div class="caixa"><h2>Processamentos anteriores</h2><div id="historicoProc"></div></div>
+        </div>
+      </div>
+      <div class="caixa">
+        <div class="visor-topo"><h2>Registro do ODM</h2><a id="lnkLog" target="_blank">Abrir registro completo</a></div>
+        <pre id="logProc" class="log"></pre>
+      </div>
+    </section>
+
+    <!-- 6. Resultados -->
+    <section id="p6" class="painel">
+      <h1>6. Resultados</h1>
+      <div id="alertasRes"></div>
+      <div id="metricasRes" class="metricas"></div>
+      <div class="res-grade">
+        <div id="mapaRes" class="mapa"></div>
+        <div>
+          <div class="caixa"><h2>Relatório</h2>
+            <p class="ajuda">PDF completo: resumo, mapa do voo, sobreposição, ortomosaico, MDS/MDT, pontos de controle, precisão (com classificação PEC-PCD) e tempos de processamento.
+              Confira a precisão abaixo antes de gerar, para ela entrar no relatório.</p>
+            <div class="acoes esquerda sem-margem"><button class="primario" id="btRelatorio">Gerar relatório</button><button id="btAbrirRelatorio" hidden>Abrir relatório</button></div>
+            <div id="statusRelatorio" class="nota"></div>
+          </div>
+          <div class="caixa"><h2>Produtos</h2><div id="listaProdutos"></div></div>
+          <div class="caixa"><h2>Precisão posicional (ET-CQDG / PEC-PCD)</h2>
+            <p class="ajuda">Cada ponto marcado nas fotos é triangulado a partir das câmeras ajustadas. Pontos de <b>checagem</b> (fora do ajuste)
+              medem a exatidão do produto; pontos de <b>controle</b> mostram o resíduo do ajuste. Marque pontos de checagem no passo 3 a qualquer
+              momento — não é preciso processar de novo.</p>
+            <button class="sec" id="btPrecisao">Calcular</button> <span id="stPrecisao" class="nota"></span>
+            <div id="precisao"></div>
+          </div>
+          <div class="caixa"><h2>Conferir no ortomosaico</h2>
+            <p class="ajuda">Escolha um ponto e clique no centro do alvo no ortomosaico. A diferença para a coordenada medida em campo mostra o erro do produto (para medir de forma independente, use pontos marcados como "checagem").</p>
+            <select id="selConferir"></select>
+            <div id="conferir"></div>
+            <div id="tabConferir"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="toast" class="toast"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

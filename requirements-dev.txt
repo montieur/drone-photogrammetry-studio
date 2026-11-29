@@ -1,0 +1,9 @@
+# Dependências para rodar a suíte de testes fora do Python que vem dentro do OpenDroneMap.
+# No uso normal o programa roda com o Python do próprio ODM, que já traz tudo isto (e mais: rasterio, GDAL, fpdf2, matplotlib).
+numpy>=1.26
+scipy>=1.11
+pyproj>=3.6
+shapely>=2.0
+Pillow>=10.0
+exifread>=3.0
+pyflakes>=3.2
