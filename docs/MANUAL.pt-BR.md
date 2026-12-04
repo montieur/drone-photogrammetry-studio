@@ -359,6 +359,11 @@ PDF gerado no passo 6, com capa e identidade visual:
    (ΔE, ΔN, ΔH, RMSE) e **classificação PEC-PCD (ET-CQDG)** por escala (1:500 a 1:10.000) e por equidistância de curvas.
 5. **Processamento** — tempo por etapa, parâmetros do ODM, histórico de processamentos e computador usado.
 
+### Relatório de pontos de checagem
+
+Um segundo PDF, no mesmo padrão visual, dedicado só aos pontos de checagem (botão na caixa de precisão do passo 6). Traz o resumo e o método (com ou sem pontos de controle no ajuste), os resultados e a classe PEC-PCD, uma ficha por ponto (E, N e H medidos em campo, RMS e solução do receptor, discrepância modelo menos campo e recortes das fotos com a marcação) e as observações e limitações. Exige a análise de precisão calculada e pelo menos um ponto de checagem marcado em 2 ou mais fotos.
+
+
 > Para uma avaliação de precisão independente, marque alguns pontos como **checagem**: eles ficam fora do ajuste e entram só na conferência.
 
 ---

@@ -261,7 +261,7 @@ def estado_padrao(projeto):
                        # classificação do solo para o MDT
                        'terreno': 'urbano', 'smrf': None, 'mdt_metodo': 'csf', 'pc_classify': True, 'solo_laz': True,
                        'usar_rtk': True, 'ondulacao_n': None, 'saida_sirgas': True,
-                       'bordas': 'alta', 'modelo_3d': True},
+                       'bordas': 'alta', 'modelo_3d': True, 'so_ajuste': False},
         'checagem': {},
         'roi': None,  # lista de [lat, lon]
     }
@@ -1891,6 +1891,9 @@ def iniciar_processamento(projeto, parametros):
             dentro = set(roi_info['dentro'])
             excluir = [f for f in os.listdir(pasta(projeto, 'images')) if e_foto(f) and f not in dentro]
     usadas = roi_info['total'] - len(excluir)
+    if par.get('so_ajuste'):
+        # só alinhamento e ajuste das câmeras (aerotriangulação): é tudo o que a análise de precisão usa
+        args += ['--end-with', 'opensfm']
 
     # nitidez das bordas do ortomosaico (malha 2,5D e nuvem densa) e modelo 3D opcional
     fotos_ok = None
@@ -1966,7 +1969,8 @@ def iniciar_processamento(projeto, parametros):
     pedido = {'args': args, 'app': APP, 'excluir': excluir, 'perfil': par['perfil'],
               'fotos_usadas': usadas, 'fotos_total': roi_info['total'], 'roi': usar_roi, 'gcp': n_gcp,
               'retomada_de': retomada_de, 'path_windows': os.environ.get('STUDIO_PATH_ORIGINAL', SYSTEM32),
-              'cfg': cfg_estimativa(projeto, par, usadas), 'pos': pos, 'tarefas_comparacao': TAREFAS_COMPARACAO}
+              'cfg': cfg_estimativa(projeto, par, usadas), 'pos': pos, 'tarefas_comparacao': TAREFAS_COMPARACAO,
+              'so_ajuste': bool(par.get('so_ajuste'))}
     with open(pasta(projeto, 'studio_execucao.json'), 'w', encoding='utf-8') as f:
         json.dump(pedido, f, ensure_ascii=False, indent=1)
     # o status antigo sai do caminho para a interface não confundir com o novo
@@ -2778,6 +2782,48 @@ def situacao_relatorio(projeto):
     return {'trabalho': t, 'existente': existente}
 
 
+def contexto_checagem(projeto):
+    """Dados do relatório de pontos de checagem: só vale com a análise de precisão em dia."""
+    import precisao as pr
+    estado = anotar_pontos(projeto, ler_estado(projeto))
+    prec = _ler_json(pasta(projeto, pr.ARQUIVO), None)
+    if not prec or prec.get('chave') != pr.chave(pasta(projeto), ler_estado(projeto)):
+        raise ErroUsuario('Calcule a análise de precisão antes de gerar o relatório de checagem.')
+    if not prec.get('checagem'):
+        raise ErroUsuario('Não há pontos de checagem com marcações suficientes (marque cada ponto em pelo menos 2 fotos).')
+    return {'projeto': projeto, 'estado': estado, 'precisao': prec, 'voo': _resumo_voo(resumo_fotos(projeto)),
+            'pasta_fotos': pasta(projeto, 'images'), 'notas': []}
+
+
+def gerar_checagem(projeto):
+    t = trabalho(projeto)
+    if t.get('checagem', {}).get('rodando'):
+        return t['checagem']
+    ctx = contexto_checagem(projeto)  # erros de uso aparecem já na chamada
+    t['checagem'] = {'rodando': True, 'erro': None, 'arquivo': None, 'inicio': time.time()}
+
+    def rodar():
+        try:
+            import relatorio
+            caminho = relatorio.gerar_checagem(ctx, pasta(projeto, 'relatorio_checagem'), os.path.join(WEB, 'logo.png'))
+            t['checagem']['arquivo'] = os.path.relpath(caminho, pasta(projeto)).replace(os.sep, '/')
+        except Exception as e:  # noqa: BLE001
+            import traceback
+            traceback.print_exc()
+            t['checagem']['erro'] = '%s: %s' % (type(e).__name__, e)
+        t['checagem']['rodando'] = False
+
+    threading.Thread(target=rodar, daemon=True).start()
+    return t['checagem']
+
+
+def situacao_checagem(projeto):
+    d = pasta(projeto, 'relatorio_checagem')
+    pdfs = [f for f in os.listdir(d) if f.lower().endswith('.pdf')] if os.path.isdir(d) else []
+    existente = {'arquivo': 'relatorio_checagem/' + pdfs[0], 'data': os.path.getmtime(os.path.join(d, pdfs[0]))} if pdfs else None
+    return {'trabalho': trabalho(projeto).get('checagem'), 'existente': existente}
+
+
 def abrir_no_windows(projeto, rel):
     base = os.path.realpath(pasta(projeto))
     alvo = os.path.realpath(os.path.join(base, *(rel or '').split('/')))
@@ -2899,6 +2945,8 @@ class Manipulador(BaseHTTPRequestHandler):
                     return self._enviar(200, f.read(), 'text/plain; charset=utf-8')
             if acao == 'relatorio':
                 return self._enviar(200, situacao_relatorio(prj))
+            if acao == 'checagem':
+                return self._enviar(200, situacao_checagem(prj))
             if acao == 'estimativa':
                 return self._enviar(200, estimativa_projeto(prj))
             if acao == 'gcp/exportar':
@@ -2976,6 +3024,8 @@ class Manipulador(BaseHTTPRequestHandler):
                 return self._enviar(200, salvar_roi(prj, d.get('roi')))
             if acao == 'relatorio':
                 return self._enviar(200, {'trabalho': gerar_relatorio(prj)})
+            if acao == 'checagem':
+                return self._enviar(200, {'trabalho': gerar_checagem(prj)})
             if acao == 'precisao':
                 return self._enviar(200, precisao(prj, calcular=True))
             if acao == 'renomear':

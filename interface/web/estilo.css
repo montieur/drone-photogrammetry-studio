@@ -14,13 +14,13 @@ h2 { font-size: 15px; margin: 0 0 10px; }
 .topo { position: relative; display: flex; justify-content: space-between; align-items: center; padding: 10px 22px 13px; background: #fff; color: var(--tg-marinho); box-shadow: var(--sombra); }
 .topo::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: var(--tg-degrade); }
 .marca { display: flex; gap: 14px; align-items: center; }
-.marca img { height: 34px; display: block; }
+.marca img { height: 58px; display: block; }
 .marca .produto-nome { border-left: 1px solid var(--borda); padding-left: 14px; }
 .marca .produto-nome strong { display: block; font-size: 15px; }
 .marca small { display: block; color: var(--suave); font-size: 12px; }
 .projeto-atual { font-size: 13px; font-weight: 600; background: var(--destaque); color: var(--tg-marinho); padding: 4px 12px; border-radius: 14px; }
 .projeto-atual:empty { display: none; }
-.layout { display: grid; grid-template-columns: 220px 1fr; min-height: calc(100vh - 60px); }
+.layout { display: grid; grid-template-columns: 220px 1fr; min-height: calc(100vh - 84px); }
 .passos { background: var(--painel); border-right: 1px solid var(--borda); padding: 14px 10px; display: flex; flex-direction: column; gap: 4px; }
 .passos button { display: flex; align-items: center; gap: 10px; text-align: left; border: 0; background: none; padding: 9px 10px; border-radius: 8px; font: inherit; color: var(--texto); cursor: pointer; }
 .passos button span { width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid var(--borda); display: grid; place-items: center; font-size: 12px; flex: none; }

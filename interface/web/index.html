@@ -194,6 +194,8 @@
             </select></label>
           <div class="dica" id="infoBordas">O ortomosaico é desenhado sobre uma malha feita da nuvem de pontos. Com os limites padrão do ODM, bordas de
             telhados saem arredondadas ("derretidas"). Este ajuste aumenta a malha e, quando o tempo permite, a resolução da nuvem.</div>
+          <label><input type="checkbox" id="optSoAjuste"> Só alinhar e ajustar as câmeras (teste de precisão)
+            <span class="dica">— para no fim da aerotriangulação: não gera nuvem densa, ortomosaico, MDS nem MDT, e leva uma fração do tempo. Basta para a análise de precisão.</span></label>
           <label><input type="checkbox" id="optModelo3d"> Gerar também o modelo 3D texturizado
             <span class="dica">— não influi no ortomosaico, MDS nem MDT; desligar economiza cerca de metade da texturização.</span></label>
         </div>
@@ -257,6 +259,8 @@
               medem a exatidão do produto; pontos de <b>controle</b> mostram o resíduo do ajuste. Marque pontos de checagem no passo 3 a qualquer
               momento — não é preciso processar de novo.</p>
             <button class="sec" id="btPrecisao">Calcular</button> <span id="stPrecisao" class="nota"></span>
+            <div class="acoes esquerda"><button id="btChecagem">Relatório de checagem (PDF)</button><button id="btAbrirChecagem" hidden>Abrir relatório de checagem</button></div>
+            <div id="statusChecagem" class="nota"></div>
             <div id="precisao"></div>
           </div>
           <div class="caixa"><h2>Conferir no ortomosaico</h2>

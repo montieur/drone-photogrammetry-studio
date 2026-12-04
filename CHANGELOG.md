@@ -7,6 +7,8 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); 
 Precisão posicional conforme as normas brasileiras e preparação para voos RTK.
 
 ### Adicionado
+- **Relatório de pontos de checagem (PDF)**: gerado pelo próprio programa, no mesmo padrão do relatório de processamento. Traz o resumo e o método (com ou sem pontos de controle), os resultados por ponto e a classe PEC-PCD, uma ficha por ponto (coordenadas, RMS e solução do receptor, discrepância modelo menos campo e recortes das fotos com a marcação) e as observações e limitações. Só é gerado com a análise de precisão em dia.
+- **Só alinhar e ajustar as câmeras** (passo 4): para na aerotriangulação, sem nuvem densa, ortomosaico, MDS nem MDT. É o suficiente para a análise de precisão e leva uma fração do tempo.
 - **Análise de precisão posicional (ET-CQDG / PEC-PCD)** no passo 6 e no relatório: cada ponto marcado nas fotos é
   triangulado a partir das câmeras ajustadas (sem cliques no ortomosaico). Separa pontos de **checagem** (independentes,
   medem a exatidão do produto) de pontos de **controle** (resíduo do ajuste) e aplica:

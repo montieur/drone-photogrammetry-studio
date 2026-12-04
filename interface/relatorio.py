@@ -368,6 +368,7 @@ class _PDF(FPDF):
         self.set_auto_page_break(True, 18)
         self.set_margins(16, 22, 16)
         self.capa = True
+        self.rodape = 'Drone Photogrammetry Studio · Relatório de processamento fotogramétrico'
 
     def header(self):
         if self.capa:
@@ -389,7 +390,7 @@ class _PDF(FPDF):
         self.set_y(-12)
         self.set_font('DejaVu', '', 7.5)
         self.set_text_color(*CINZA)
-        self.cell(0, 5, 'Drone Photogrammetry Studio · Relatório de processamento fotogramétrico · página %d de {nb}' % self.page_no(), align='C')
+        self.cell(0, 5, '%s · página %d de {nb}' % (self.rodape, self.page_no()), align='C')
 
     def secao(self, texto):
         if self.get_y() > 240:
@@ -696,5 +697,168 @@ def gerar(ctx, pasta_saida, logo):
                       'está em: %s' % ctx['relatorio_odm'], 8.5, CINZA)
 
     caminho = os.path.join(pasta_saida, 'Relatorio_%s.pdf' % ctx['projeto'])
+    pdf.output(caminho)
+    return caminho
+
+
+# ---------------------------------------------------------------- relatório de pontos de checagem
+
+def _recorte(caminho_foto, x, y, destino, lado=240):
+    """Recorte quadrado da foto em torno da marcação (com cruzeta), para conferência visual."""
+    from PIL import Image, ImageDraw
+    Image.MAX_IMAGE_PIXELS = None
+    with Image.open(caminho_foto) as im:
+        im = im.convert('RGB')
+        x0 = int(min(max(x - lado, 0), max(im.width - 2 * lado, 0)))
+        y0 = int(min(max(y - lado, 0), max(im.height - 2 * lado, 0)))
+        rec = im.crop((x0, y0, x0 + 2 * lado, y0 + 2 * lado))
+    d = ImageDraw.Draw(rec)
+    cx, cy = x - x0, y - y0
+    for cor, larg in (((255, 255, 255), 3), ((220, 30, 30), 1)):
+        d.line([(cx - 28, cy), (cx - 8, cy)], fill=cor, width=larg)
+        d.line([(cx + 8, cy), (cx + 28, cy)], fill=cor, width=larg)
+        d.line([(cx, cy - 28), (cx, cy - 8)], fill=cor, width=larg)
+        d.line([(cx, cy + 8), (cx, cy + 28)], fill=cor, width=larg)
+    rec.thumbnail((520, 520))
+    rec.save(destino, quality=88)
+    return destino
+
+
+def _cor_obs(tipo):
+    return (40, 120, 60) if tipo == 'ok' else (170, 110, 0) if tipo == 'aviso' else (190, 40, 40)
+
+
+def _marca_obs(tipo):
+    return '✓ ' if tipo == 'ok' else '! ' if tipo == 'aviso' else '✗ '
+
+
+def gerar_checagem(ctx, pasta_saida, logo):
+    """Relatório de pontos de checagem (PDF), no padrão visual do relatório de processamento.
+    ctx: montado por servidor.contexto_checagem (estado, precisao, voo, pasta_fotos, projeto)."""
+    os.makedirs(pasta_saida, exist_ok=True)
+    est = ctx['estado']
+    prec = ctx.get('precisao') or {}
+    a = prec.get('checagem')
+    disc = prec.get('discrepancias') or {}
+    v = ctx.get('voo') or {}
+    pontos = {p['nome']: p for p in est['pontos']}
+    controle = [p for p in est['pontos'] if p['papel'] == 'controle']
+    nomes = list(a['pontos']) if a else []
+
+    pdf = _PDF('Relatório de pontos de checagem · %s' % ctx['projeto'], logo)
+    pdf.rodape = 'Drone Photogrammetry Studio · Relatório de pontos de checagem'
+    pdf.alias_nb_pages()
+
+    # capa
+    pdf.add_page()
+    pdf.set_fill_color(*MARINHO)
+    pdf.rect(0, 0, 210, 297, 'F')
+    pdf.set_fill_color(255, 255, 255)
+    pdf.rect(0, 0, 210, 70, 'F')
+    if logo:
+        pdf.image(logo, 20, 22, h=24)
+    for i, cor in enumerate((AZUL, CIANO, (108, 216, 182), VERDE)):
+        pdf.set_fill_color(*cor)
+        pdf.rect(i * 52.5, 70, 52.5, 3, 'F')
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_xy(20, 110)
+    pdf.set_font('DejaVu', 'B', 24)
+    pdf.multi_cell(170, 11, 'Relatório de pontos\nde checagem', new_x='LMARGIN', new_y='NEXT')
+    pdf.set_x(20)
+    pdf.set_font('DejaVu', '', 14)
+    pdf.set_text_color(*VERDE)
+    pdf.cell(170, 10, ctx['projeto'], new_x='LMARGIN', new_y='NEXT')
+    pdf.set_text_color(220, 232, 242)
+    pdf.set_font('DejaVu', '', 10)
+    pdf.set_xy(20, 240)
+    for linha in ('Data do voo: %s, das %s às %s' % (v.get('data', '—'), v.get('hora_inicio', '—'), v.get('hora_fim', '—')),
+                  'Câmera: %s · %s fotos' % (v.get('camera') or '—', v.get('total') or '—'),
+                  'Pontos de checagem avaliados: %d' % (a['n'] if a else 0),
+                  'Relatório gerado em %s' % time.strftime('%d/%m/%Y %H:%M')):
+        pdf.set_x(20)
+        pdf.cell(170, 6, linha, new_x='LMARGIN', new_y='NEXT')
+    pdf.capa = False
+
+    # 1. resumo e método
+    pdf.add_page()
+    pdf.secao('1. Resumo e método')
+    if a:
+        pdf.pares([('Pontos de checagem', '%d%s' % (a['n'], '' if a.get('conclusivo') else ' (amostra indicativa)')),
+                   ('EMQ planimétrico', '%s cm' % _fmt(a['emq']['plani'] * 100, 1)),
+                   ('EMQ altimétrico', '%s cm' % _fmt(a['emq']['H'] * 100, 1)),
+                   ('CE90 / LE90', '%s / %s cm' % (_fmt(a['ce90'] * 100, 1), _fmt(a['le90'] * 100, 1))),
+                   ('Deslocamento médio (E, N)', '%s, %s cm' % (_fmt(a['media']['E'] * 100, 1), _fmt(a['media']['N'] * 100, 1))),
+                   ('Deslocamento médio (H)', '%s cm' % _fmt(a['media']['H'] * 100, 1))])
+    else:
+        pdf.paragrafo('Nenhum ponto de checagem com marcações suficientes (pelo menos 2 fotos) foi encontrado: não há o que avaliar.',
+                      9, (198, 40, 40))
+    pdf.subtitulo('Georreferenciamento do ajuste')
+    if controle:
+        pdf.paragrafo('O ajuste usou %d ponto(s) de controle. Os pontos de checagem não participaram do ajuste, o que os torna '
+                      'independentes e permite avaliar a exatidão do produto.' % len(controle))
+    else:
+        pdf.paragrafo('O ajuste não usou pontos de controle: o modelo foi georreferenciado apenas pelas posições RTK das câmeras. '
+                      'Os pontos de checagem são totalmente independentes e medem a exatidão do RTK do voo.')
+    pdf.pares([('Câmera / resolução', '%s / %s' % (v.get('camera') or '—', v.get('resolucao') or '—')),
+               ('Altura de voo / GSD', '%s m / %s cm/px' % (_fmt(v.get('altura'), 0), _fmt(v.get('gsd'), 1)))])
+    for linha in ctx.get('notas') or []:
+        pdf.paragrafo(linha, 8.5)
+    pdf.paragrafo('Sistema de coordenadas dos pontos: EPSG:%s.' % est.get('epsg'), 8, CINZA)
+
+    # 2. resultados
+    pdf.secao('2. Resultados')
+    if prec:
+        _secao_precisao(pdf, {'discrepancias': disc, 'checagem': a, 'controle': None})
+    else:
+        pdf.paragrafo('A análise de precisão ainda não foi calculada (ou está desatualizada) para este projeto.', 9, CINZA)
+
+    # 3. fichas por ponto
+    if nomes:
+        pdf.add_page()
+        pdf.secao('3. Fichas dos pontos de checagem')
+        for n in nomes:
+            p, d = pontos[n], disc.get(n, {})
+            if pdf.get_y() > 190:
+                pdf.add_page()
+            pdf.subtitulo('%s%s' % (n, '  (discrepância anômala)' if n in a['anomalos'] else ''))
+            rms = '%s / %s' % (_fmt(p['prec_h'] * 100, 1) if p.get('prec_h') is not None else '—',
+                               _fmt(p['prec_v'] * 100, 1) if p.get('prec_v') is not None else '—')
+            pdf.tabela(['E (m)', 'N (m)', 'H elipsoidal (m)', 'RMS H / V (cm)', 'Solução'],
+                       [(_fmt(p['E'], 3), _fmt(p['N'], 3), _fmt(p['H'], 3), rms, p.get('solucao') or '—')],
+                       [34, 36, 40, 38, 30], ['R', 'R', 'R', 'R', 'L'])
+            if d:
+                pdf.paragrafo('Modelo menos campo: ΔE %s cm · ΔN %s cm · plani %s cm · ΔH %s cm. Triangulado em %s foto(s), '
+                              'ângulo entre raios %s°.' % (
+                                  _fmt(d['dE'] * 100, 1), _fmt(d['dN'] * 100, 1), _fmt(math.hypot(d['dE'], d['dN']) * 100, 1),
+                                  _fmt(d['dH'] * 100, 1), d['fotos'], _fmt(d['angulo'], 0)), 8.5)
+            marcas = est['marcas'].get(n, [])[:6]
+            y0, lado = pdf.get_y(), 56
+            n_img = 0
+            for m in marcas:
+                foto = os.path.join(ctx['pasta_fotos'], m['foto'])
+                if not os.path.exists(foto):
+                    continue
+                col = n_img % 3
+                if col == 0 and n_img:
+                    y0 += lado + 7
+                if col == 0 and y0 + lado + 7 > 278:
+                    pdf.add_page()
+                    y0 = pdf.get_y()
+                rec = _recorte(foto, m['x'], m['y'], os.path.join(pasta_saida, 'rec_%s_%d.jpg' % (n, n_img)))
+                pdf.image(rec, 16 + col * 61, y0, w=lado, h=lado)
+                pdf.set_xy(16 + col * 61, y0 + lado)
+                pdf.set_font('DejaVu', '', 6.5)
+                pdf.set_text_color(*CINZA)
+                pdf.cell(lado, 4, m['foto'][-26:] + (' · automática' if m.get('auto') else ''))
+                n_img += 1
+            pdf.set_y(y0 + (lado + 9 if n_img else 0))
+
+    # 4. observações
+    pdf.secao('4. Observações e limitações')
+    for tipo, txt in (a['observacoes'] if a else []):
+        pdf.paragrafo(_marca_obs(tipo) + txt, 8.5, _cor_obs(tipo))
+    pdf.paragrafo('Este relatório avalia a exatidão posicional relativa ao referencial dos pontos de checagem. A exatidão absoluta '
+                  'depende também da realização desse referencial (estação ou base usada na correção RTK).', 8, CINZA)
+    caminho = os.path.join(pasta_saida, 'Relatorio_Checagem_%s.pdf' % ctx['projeto'])
     pdf.output(caminho)
     return caminho

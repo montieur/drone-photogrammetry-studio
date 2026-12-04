@@ -410,7 +410,7 @@ def rodar(pasta_projeto):
         if status['etapa'] in status['etapas'] and sucesso:
             status['etapas'][status['etapa']]['fim'] = time.time()
         if sucesso and pedido.get('pos'):
-            # ajustes finais: resolução própria de MDS/MDT e nuvem só com o solo
+            # ajustes finais STUDIO: resolução própria de MDS/MDT e nuvem só com o solo
             t = time.time()
             status['etapa'] = 'studio_pos'
             status['etapas']['studio_pos'] = {'inicio': t, 'fim': None}
@@ -446,7 +446,7 @@ def rodar(pasta_projeto):
         historico.append({k: status.get(k) for k in ('inicio', 'fim', 'estado', 'perfil', 'fotos_usadas',
                                                      'fotos_total', 'etapa', 'retomada_de', 'roi', 'gcp', 'codigo')})
         gravar_json(historico_path, historico[-50:])
-        if status['estado'] == 'concluido' and status.get('cfg'):
+        if status['estado'] == 'concluido' and status.get('cfg') and not pedido.get('so_ajuste'):
             # tempos reais desta máquina: deixam a estimativa dos próximos processamentos mais precisa
             try:
                 import estimativa

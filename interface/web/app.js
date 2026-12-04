@@ -944,6 +944,7 @@ async function mostrarParametros() {
   $('#selMetodoMdt').value = par.mdt_metodo || 'csf';
   $('#selBordas').value = par.bordas || 'alta';
   $('#optModelo3d').checked = par.modelo_3d !== false;
+  $('#optSoAjuste').checked = !!par.so_ajuste;
   $('#optSoloLaz').checked = par.solo_laz !== false;
   atualizarClassif();
   resumoParam();
@@ -972,7 +973,7 @@ function lerParametros() {
   return {
     perfil: ($$('input[name=perfil]').find((r) => r.checked) || {}).value || 'padrao',
     dsm: $('#optDsm').checked, dtm: $('#optDtm').checked, usar_gcp: $('#optGcp').checked,
-    bordas: $('#selBordas').value || 'alta', modelo_3d: $('#optModelo3d').checked,
+    bordas: $('#selBordas').value || 'alta', modelo_3d: $('#optModelo3d').checked, so_ajuste: $('#optSoAjuste').checked,
     usar_rtk: $('#optRtk').checked, ondulacao_n: $('#ondulacaoN').value === '' ? null : +$('#ondulacaoN').value,
     usar_roi: $('#optRoi').checked, roi_filtrar_fotos: $('#optRoiFotos').checked, gpu_extracao: $('#optGpu').checked,
     res_orto: +$('#resOrto').value || null, res_mds: +$('#resMds').value || null, res_mdt: +$('#resMdt').value || null,
@@ -1158,6 +1159,7 @@ async function atualizarProgresso() {
 async function atualizarRelatorio() {
   clearTimeout(app.timerRel);
   if (app.passo !== 6 || !app.projeto) return;
+  atualizarChecagem();
   const r = await api(prj('relatorio'));
   const t = r.trabalho, ex = r.existente;
   $('#btRelatorio').disabled = !!(t && t.rodando) || !app.dados.processado;
@@ -1176,6 +1178,27 @@ async function atualizarRelatorio() {
 $('#btRelatorio').onclick = async () => {
   try { await api(prj('relatorio'), {}); toast('Gerando relatório…'); } catch (e) { toast(e.message, true); }
   atualizarRelatorio();
+};
+
+async function atualizarChecagem() {
+  clearTimeout(app.timerChk);
+  if (app.passo !== 6 || !app.projeto) return;
+  const r = await api(prj('checagem'));
+  const t = r.trabalho, ex = r.existente;
+  $('#btChecagem').disabled = !!(t && t.rodando);
+  $('#btAbrirChecagem').hidden = !ex;
+  if (ex) $('#btAbrirChecagem').onclick = () => api(prj('abrir'), { caminho: ex.arquivo }).catch((e) => toast(e.message, true));
+  let msg = '';
+  if (t && t.rodando) msg = `Gerando relatório de checagem… (${duracao(Date.now() / 1000 - t.inicio)})`;
+  else if (t && t.erro) msg = `<span class="erro">Erro ao gerar: ${esc(t.erro)}</span>`;
+  else if (ex) msg = `Último relatório de checagem: ${dataHora(ex.data)} · ${esc(ex.arquivo)}`;
+  $('#statusChecagem').innerHTML = msg;
+  if (t && t.rodando) app.timerChk = setTimeout(atualizarChecagem, 2000);
+}
+
+$('#btChecagem').onclick = async () => {
+  try { await api(prj('checagem'), {}); toast('Gerando relatório de checagem…'); } catch (e) { toast(e.message, true); }
+  atualizarChecagem();
 };
 
 // ------------------------------------------------------------------ indicador global (cabeçalho)
