@@ -127,7 +127,7 @@ PERFIS = {
 # O que o ODM gera dentro da pasta do projeto ("limpar resultados" remove só isto).
 SAIDAS_ODM = ('opensfm', 'openmvs', 'mve', 'submodels', 'entwine_pointcloud', '3d_tiles', 'cameras.json',
               'images.json', 'img_list.txt', 'benchmark.txt', 'log.json', 'options.json',
-              'processamento.log', 'studio_preview.png')
+              'processamento.log', 'odm_saida.log', 'studio_preview.png')
 FORA_DA_AREA = 'images_fora_da_area'  # fotos separadas temporariamente durante um processamento com ROI
 
 PRODUTOS = [
@@ -1962,7 +1962,10 @@ def iniciar_processamento(projeto, parametros):
         if not anterior or anterior.get('estado') not in ('falhou', 'cancelado', 'interrompido') or not anterior.get('etapa'):
             raise ErroUsuario('Não há processamento interrompido para retomar.')
         retomada_de = anterior['etapa']
-        args += ['--rerun-from', retomada_de]
+        if retomada_de != 'opensfm':
+            args += ['--rerun-from', retomada_de]
+        # No alinhamento (horas de trabalho) não se força a repetição: cada passo do OpenSfM pula o que já
+        # tem resultado em disco, então só o que faltou é refeito. Nas demais etapas, repete a etapa inteira.
     elif os.path.isdir(pasta(projeto, 'opensfm')):
         args.append('--rerun-all')
 
@@ -2119,6 +2122,13 @@ def cfg_estimativa(projeto, par, fotos_usadas):
             'pc_quality': plano_bordas(projeto, par, None).get('pc_quality') if fotos_usadas else None}
 
 
+def _livre_gb(caminho):
+    try:
+        return shutil.disk_usage(caminho).free / 2**30
+    except OSError:
+        return float('inf')  # não medido: não bloqueia nem alerta
+
+
 def estimativa_projeto(projeto):
     """Tempo previsto com os parâmetros salvos do projeto (passo 4)."""
     import estimativa
@@ -2137,9 +2147,12 @@ def estimativa_projeto(projeto):
     if carga > limite:
         avisos.append('Para %d fotos de %.0f MP no perfil escolhido, %.0f GB de RAM podem não bastar: considere usar uma área de interesse '
                       'ou o perfil Padrão.' % (n, cfg['mp'], s['ram_total_gb']))
-    disco_gb = carga * {'rapido': 0.004, 'padrao': 0.012, 'alta': 0.03}[cfg['perfil']]
-    if disco_gb > s['disco_livre_gb'] * 0.8:
-        avisos.append('O processamento pode ocupar ~%.0f GB e há %.0f GB livres no disco.' % (disco_gb, s['disco_livre_gb']))
+    # só alinhamento: dominado pelas imagens corrigidas (TIFF), ~1,8 MB por MP medido em 1060 fotos de 25 MP (49 GB)
+    por_mp = 0.002 if par.get('so_ajuste') else {'rapido': 0.004, 'padrao': 0.012, 'alta': 0.03}[cfg['perfil']]
+    disco_gb = carga * por_mp
+    livre_gb = _livre_gb(pasta(projeto))  # o disco do projeto, que pode não ser o da pasta padrão
+    if disco_gb > livre_gb * 0.8:
+        avisos.append('O processamento pode ocupar ~%.0f GB e há %.0f GB livres no disco do projeto.' % (disco_gb, livre_gb))
     fotos_ok = set(analisar_roi(projeto, estado['roi'])['dentro']) if roi_ativa(estado) and par.get('roi_filtrar_fotos') else None
     plano = plano_bordas(projeto, par, fotos_ok, None)
     avisos += plano['avisos']

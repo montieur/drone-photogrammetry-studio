@@ -19,6 +19,7 @@ import ctypes
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -27,6 +28,7 @@ from ctypes import wintypes
 
 SYSTEM32 = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32')
 FORA_DA_AREA = 'images_fora_da_area'
+LIMITE_DISCO_LIVRE = 3 * 2**30  # abaixo disto o processamento é interrompido com aviso (disco cheio)
 CREATE_NO_WINDOW = 0x08000000
 CREATE_NEW_PROCESS_GROUP = 0x00000200
 CREATE_BREAKAWAY_FROM_JOB = 0x01000000
@@ -69,6 +71,27 @@ def lancar(pasta_projeto):
     except OSError:
         subprocess.Popen(cmd, creationflags=flags, close_fds=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def seguir_arquivo(caminho, proc):
+    """Linhas (bytes) que o processo escreve em `caminho`, como um `tail -f`; termina quando o processo
+    sai e o arquivo foi lido até o fim."""
+    with open(caminho, 'rb') as f:
+        resto = b''
+        while True:
+            terminou = proc.poll() is not None  # consultado antes da leitura: o que veio até aqui já está no arquivo
+            dados = f.read(65536)
+            if dados:
+                resto += dados
+                *linhas, resto = resto.split(b'\n')
+                for linha in linhas:
+                    yield linha + b'\n'
+                continue
+            if terminou:
+                if resto:
+                    yield resto
+                return
+            time.sleep(0.2)
 
 
 def mover_fotos(pasta_projeto, nomes, para_fora):
@@ -346,6 +369,7 @@ def rodar(pasta_projeto):
     log.write('\n==== STUDIO %s | ODM %s\n' % (time.strftime('%d/%m/%Y %H:%M:%S'), ' '.join(pedido['args'])))
     log.flush()
     cancelado = threading.Event()
+    disco_cheio = threading.Event()
     proc = None
     try:
         if pedido.get('excluir'):
@@ -360,10 +384,15 @@ def rodar(pasta_projeto):
         env['PATH'] = pedido.get('path_windows') or SYSTEM32
         env['ODM_NONINTERACTIVE'] = '1'
         comspec = os.environ.get('ComSpec', os.path.join(SYSTEM32, 'cmd.exe'))
+        # A saída do ODM vai para um arquivo, não para um pipe: se este executor morrer, o ODM continua e
+        # termina (com um pipe quebrado ele falhava ao escrever o log, mesmo com o trabalho pronto).
+        saida_odm = os.path.join(pasta_projeto, 'odm_saida.log')
+        arquivo_odm = open(saida_odm, 'wb')
         proc = subprocess.Popen([comspec, '/c', os.path.join(pedido['app'], 'run.bat')] + pedido['args'],
                                 cwd=pedido['app'], env=env, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                stdout=arquivo_odm, stderr=subprocess.STDOUT,
                                 creationflags=CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
+        arquivo_odm.close()
         status.update(estado='rodando', odm_pid=proc.pid, odm_criacao=criacao_processo(proc.pid))
         gravar_json(caminho_status, status)
 
@@ -381,7 +410,15 @@ def rodar(pasta_projeto):
         ultimo_registro = 0
         terminou_bem = False  # o run.bat sempre sai com código 0; o sucesso real é esta linha do ODM
         limite = LimiteComparacao(pasta_projeto, pedido.get('tarefas_comparacao', 4), log)
-        for bruta in iter(proc.stdout.readline, b''):
+        proxima_checagem_disco = 0
+        for bruta in seguir_arquivo(saida_odm, proc):
+            if time.time() > proxima_checagem_disco and not disco_cheio.is_set():
+                proxima_checagem_disco = time.time() + 20
+                if shutil.disk_usage(pasta_projeto).free < LIMITE_DISCO_LIVRE:
+                    # sem espaço o ODM grava arquivos pela metade e este executor não consegue nem registrar o fim
+                    disco_cheio.set()
+                    subprocess.run([os.path.join(SYSTEM32, 'taskkill.exe'), '/PID', str(proc.pid), '/T', '/F'],
+                                   capture_output=True, creationflags=CREATE_NO_WINDOW)
             linha = bruta.decode('utf-8', 'replace').rstrip()
             if 'ODM app finished' in linha:
                 terminou_bem = True
@@ -405,7 +442,7 @@ def rodar(pasta_projeto):
                 ultimo_registro = time.time()
         proc.wait()
         limite.restaurar()
-        sucesso = proc.returncode == 0 and terminou_bem and not cancelado.is_set()
+        sucesso = proc.returncode == 0 and terminou_bem and not cancelado.is_set() and not disco_cheio.is_set()
         status['codigo'] = proc.returncode if (proc.returncode or sucesso) else 1
         if status['etapa'] in status['etapas'] and sucesso:
             status['etapas'][status['etapa']]['fim'] = time.time()
@@ -421,7 +458,10 @@ def rodar(pasta_projeto):
                 log.flush()
             status['etapas']['studio_pos']['fim'] = time.time()
         status['estado'] = 'cancelado' if cancelado.is_set() else ('concluido' if sucesso else 'falhou')
-        if not sucesso and not cancelado.is_set():
+        if disco_cheio.is_set():
+            status['erro'] = ('Disco cheio: restam menos de %d GB livres em %s. Libere espaço (ou mova o projeto) e retome.'
+                              % (LIMITE_DISCO_LIVRE // 2**30, os.path.splitdrive(pasta_projeto)[0] or pasta_projeto))
+        elif not sucesso and not cancelado.is_set():
             status['erro'] = status.get('ultima_linha') or 'O ODM terminou sem concluir.'
     except Exception as e:  # noqa: BLE001 - registrado para a interface
         log.write('STUDIO: erro no executor: %s\n' % e)
