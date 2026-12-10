@@ -32,6 +32,12 @@ AQUI = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(AQUI, 'web')
 ODM_DIR = os.path.dirname(AQUI)
 APP = os.path.join(ODM_DIR, 'app')
+# rasterio/GDAL acham suas DLLs mesmo se o servidor for iniciado fora do win32env.bat do ODM
+_BIN_ODM = os.path.join(APP, 'SuperBuild', 'install', 'bin')
+if os.path.isdir(_BIN_ODM):
+    os.add_dll_directory(_BIN_ODM)
+    if _BIN_ODM.lower() not in os.environ.get('PATH', '').lower():
+        os.environ['PATH'] = os.environ.get('PATH', '') + os.pathsep + _BIN_ODM
 CONFIG = os.path.join(ODM_DIR, 'config.json')  # escrito pelo instalador (pasta dos projetos)
 
 
@@ -261,7 +267,7 @@ def estado_padrao(projeto):
                        # classificação do solo para o MDT
                        'terreno': 'urbano', 'smrf': None, 'mdt_metodo': 'csf', 'pc_classify': True, 'solo_laz': True,
                        'usar_rtk': True, 'ondulacao_n': None, 'saida_sirgas': True,
-                       'bordas': 'alta', 'modelo_3d': True, 'so_ajuste': False},
+                       'bordas': 'alta', 'modelo_3d': True, 'orto_malha_3d': False, 'so_ajuste': False},
         'checagem': {},
         'roi': None,  # lista de [lat, lon]
     }
@@ -1904,6 +1910,9 @@ def iniciar_processamento(projeto, parametros):
     if '--skip-3dmodel' in extra:
         extra.remove('--skip-3dmodel')
         args.append('--skip-3dmodel')
+    elif par.get('orto_malha_3d'):
+        # ortomosaico a partir da malha 3D completa (paredes mais retas) em vez da malha 2,5D; exige o modelo 3D
+        args.append('--use-3dmesh')
     for i in range(0, len(extra), 2):  # o ODM usa o último valor repetido; tira o do perfil para o registro ficar claro
         if extra[i] in args:
             j = args.index(extra[i])
@@ -1946,6 +1955,10 @@ def iniciar_processamento(projeto, parametros):
         epsg_sirgas = (31960 + zona) if lat < 0 else (31955 + zona)
         if (31972 <= epsg_sirgas <= 31985) and -75 <= lon <= -28 and -35 <= lat <= 7:
             pos['sirgas_epsg'] = epsg_sirgas
+            # só RTK e sem ondulação: as alturas são as elipsoidais do GNSS (com pontos de controle ou N informado
+            # a referência vertical é outra e não se declara datum vertical)
+            if rtk and rtk['usar'] and not n_gcp and par.get('ondulacao_n') in (None, ''):
+                pos['altura_ref'] = 'elipsoidal'
     if rtk and rtk['usar']:
         if n_gcp:
             # Com pontos de controle o ODM descarta o GPS das fotos; com RTK vale usar os dois: as posições
@@ -1962,7 +1975,7 @@ def iniciar_processamento(projeto, parametros):
         if not anterior or anterior.get('estado') not in ('falhou', 'cancelado', 'interrompido') or not anterior.get('etapa'):
             raise ErroUsuario('Não há processamento interrompido para retomar.')
         retomada_de = anterior['etapa']
-        if retomada_de != 'opensfm':
+        if retomada_de not in ('opensfm', 'studio_pos'):  # studio_pos não é etapa do ODM: ver so_pos abaixo
             args += ['--rerun-from', retomada_de]
         # No alinhamento (horas de trabalho) não se força a repetição: cada passo do OpenSfM pula o que já
         # tem resultado em disco, então só o que faltou é refeito. Nas demais etapas, repete a etapa inteira.
@@ -1974,6 +1987,10 @@ def iniciar_processamento(projeto, parametros):
               'retomada_de': retomada_de, 'path_windows': os.environ.get('STUDIO_PATH_ORIGINAL', SYSTEM32),
               'cfg': cfg_estimativa(projeto, par, usadas), 'pos': pos, 'tarefas_comparacao': TAREFAS_COMPARACAO,
               'so_ajuste': bool(par.get('so_ajuste'))}
+    if retomada_de == 'studio_pos':
+        # o ODM terminou bem e só os ajustes finais falharam: refaz apenas eles, sem rodar o ODM de novo
+        pedido['so_pos'] = True
+        pedido['status_anterior'] = anterior
     with open(pasta(projeto, 'studio_execucao.json'), 'w', encoding='utf-8') as f:
         json.dump(pedido, f, ensure_ascii=False, indent=1)
     # o status antigo sai do caminho para a interface não confundir com o novo
@@ -2147,6 +2164,15 @@ def estimativa_projeto(projeto):
     if carga > limite:
         avisos.append('Para %d fotos de %.0f MP no perfil escolhido, %.0f GB de RAM podem não bastar: considere usar uma área de interesse '
                       'ou o perfil Padrão.' % (n, cfg['mp'], s['ram_total_gb']))
+    if not par.get('so_ajuste'):  # a texturização (fora do só-alinhamento) é que cai sem memória virtual
+        import memoria
+        for a in memoria.avaliar(memoria.instantaneo(), memoria.paginacao_configurada(),
+                                 _livre_gb(os.environ.get('SystemDrive', 'C:') + os.sep)):
+            avisos.append('%s: %s' % (a['titulo'], a['texto']))
+        # a texturização chegou a pedir ~10 GB de memória virtual (714 fotos): sem folga o texrecon cai com "out of memory"
+        if s['virtual_livre_gb'] < 15:
+            avisos.append('Memória virtual livre agora: %.0f GB de %.0f GB. A texturização pode cair com "out of memory": feche '
+                          'programas pesados antes de começar.' % (s['virtual_livre_gb'], s['virtual_total_gb']))
     # só alinhamento: dominado pelas imagens corrigidas (TIFF), ~1,8 MB por MP medido em 1060 fotos de 25 MP (49 GB)
     por_mp = 0.002 if par.get('so_ajuste') else {'rapido': 0.004, 'padrao': 0.012, 'alta': 0.03}[cfg['perfil']]
     disco_gb = carga * por_mp
@@ -2196,6 +2222,14 @@ def verificar_maquina():
     item('ok' if ram >= 30 else ('aviso' if ram >= 15 else 'erro'), 'Memória',
          '%.0f GB%s' % (ram, '' if ram >= 30 else (' — prefira o perfil Padrão e áreas de interesse em voos grandes' if ram >= 15
                                                   else ' — abaixo do mínimo de 16 GB: só voos pequenos')))
+    import memoria
+    achados = memoria.avaliar(memoria.instantaneo(), memoria.paginacao_configurada(),
+                              _livre_gb(os.environ.get('SystemDrive', 'C:') + os.sep))
+    if achados:
+        for a in achados:
+            item(a['nivel'], a['titulo'], a['texto'])
+    else:
+        item('ok', 'Memória virtual', '%.0f GB (RAM + arquivo de paginação)' % s['virtual_total_gb'])
     gpu = uso_gpu()
     item('ok' if gpu else 'info', 'Placa de vídeo', ('%s, %.0f GB — usada na nuvem de pontos densa' % (gpu['nome'], gpu['mem_total_gb']))
          if gpu else 'sem placa NVIDIA: tudo roda no processador (mais lento na nuvem densa)')
@@ -2250,29 +2284,35 @@ def sistema():
             cpu = max(0.0, min(100.0, 100.0 * (1 - d_ocioso / d_total)))
     _cpu_anterior[0] = atual
 
-    class MEMORYSTATUSEX(ctypes.Structure):
-        _fields_ = [('dwLength', wintypes.DWORD), ('dwMemoryLoad', wintypes.DWORD),
-                    ('ullTotalPhys', ctypes.c_ulonglong), ('ullAvailPhys', ctypes.c_ulonglong),
-                    ('ullTotalPageFile', ctypes.c_ulonglong), ('ullAvailPageFile', ctypes.c_ulonglong),
-                    ('ullTotalVirtual', ctypes.c_ulonglong), ('ullAvailVirtual', ctypes.c_ulonglong),
-                    ('ullAvailExtendedVirtual', ctypes.c_ulonglong)]
-    m = MEMORYSTATUSEX()
-    m.dwLength = ctypes.sizeof(m)
-    k.GlobalMemoryStatusEx(ctypes.byref(m))
+    import memoria
+    mem = memoria.instantaneo() or {'ram_total_gb': 0.0, 'ram_livre_gb': 0.0, 'virtual_total_gb': 0.0, 'virtual_livre_gb': 0.0}
     disco = shutil.disk_usage(PROJETOS)
-    return {'cpu': cpu, 'gpu': uso_gpu(), 'ram_usada_gb': (m.ullTotalPhys - m.ullAvailPhys) / 2**30, 'ram_total_gb': m.ullTotalPhys / 2**30,
+    return {'cpu': cpu, 'gpu': uso_gpu(), 'ram_usada_gb': mem['ram_total_gb'] - mem['ram_livre_gb'], 'ram_total_gb': mem['ram_total_gb'],
+            # memória "comprometível" livre (RAM + arquivo de paginação): quando acaba, programas caem mesmo com RAM sobrando
+            'virtual_livre_gb': mem['virtual_livre_gb'], 'virtual_total_gb': mem['virtual_total_gb'],
             'disco_livre_gb': disco.free / 2**30, 'disco_total_gb': disco.total / 2**30}
 
 
+_CARACTERES_LOGOTIPO = set('MNdhmyso+/:.`-\\ ')
+
+
+def eh_logotipo(linha):
+    """Linha do desenho em caracteres que o ODM imprime ao terminar (só M, N e símbolos, ≥ 30 colunas)."""
+    texto = linha.split(']', 1)[-1].strip() if linha.startswith('[') else linha.strip()
+    return len(texto) >= 30 and set(texto) <= _CARACTERES_LOGOTIPO and sum(c in 'MN' for c in texto) >= 10
+
+
 def _ler_cauda(caminho, linhas):
+    """Últimas linhas do registro para a tela. O desenho final do ODM não é mostrado (o arquivo
+    processamento.log continua íntegro)."""
     if not os.path.exists(caminho):
         return []
     with open(caminho, 'rb') as f:
         f.seek(0, 2)
         tam = f.tell()
-        f.seek(max(0, tam - 200 * linhas))
+        f.seek(max(0, tam - 200 * (linhas + 60)))  # folga: as ~55 linhas do desenho saem da contagem
         texto = f.read().decode('utf-8', 'replace')
-    return texto.splitlines()[-linhas:]
+    return [l for l in texto.splitlines() if not eh_logotipo(l)][-linhas:]
 
 
 def eta_status(projeto, st):
@@ -3037,7 +3077,7 @@ class Manipulador(BaseHTTPRequestHandler):
                 return self._enviar(200, salvar_roi(prj, d.get('roi')))
             if acao == 'relatorio':
                 return self._enviar(200, {'trabalho': gerar_relatorio(prj)})
-            if acao == 'checagem':
+            if acao == 'checagem/relatorio':  # 'checagem' (acima) registra a marcação de um ponto
                 return self._enviar(200, {'trabalho': gerar_checagem(prj)})
             if acao == 'precisao':
                 return self._enviar(200, precisao(prj, calcular=True))

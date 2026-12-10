@@ -2,6 +2,19 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [Não lançado]
+
+### Adicionado
+- **True ortho opcional** (módulo `true_ortho.py`, ainda sem botão na interface): monta o ortomosaico célula a célula com a foto que de fato enxerga cada ponto (visibilidade por z-buffer com as poses do OpenSfM), sobre o MDS com as bordas dos prédios afiadas só onde há prédio. Vazios pequenos são preenchidos; os grandes ficam transparentes e viram polígonos de baixa confiança. Roda à parte, sobre um projeto concluído, e não altera os produtos do ODM.
+- **Diagnóstico de memória**: a verificação da máquina e a estimativa avisam quando o arquivo de paginação configurado não está ativo, quando a memória virtual é baixa ou quando o disco do Windows está apertado; se o ODM cair por falta de memória, o erro explica a causa.
+- **Altura elipsoidal declarada nas nuvens LAS 1.4** quando as alturas vêm só do RTK das fotos (sem pontos de controle nem ondulação geoidal informada).
+- **Opção experimental de ortomosaico pela malha 3D** (desligada, marcada como não recomendada: em testes abriu vazios ao longo das paredes).
+
+### Corrigido
+- Retomar só os ajustes finais quando o ODM já havia terminado, vigiar o disco do sistema e registrar os tempos para a estimativa.
+- O botão do relatório de checagem chamava a rota que registra marcação de ponto.
+- A tela de acompanhamento não mostra mais o desenho que o ODM imprime ao terminar.
+
 ## [1.3.0] — 2026-11-29
 
 Precisão posicional conforme as normas brasileiras e preparação para voos RTK.

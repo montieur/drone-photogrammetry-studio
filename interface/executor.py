@@ -35,6 +35,26 @@ CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
 
 
+def disco_critico(pasta_projeto):
+    """Unidade sem espaço: a do projeto ou a do Windows. Esta última importa porque o arquivo de paginação
+    (pagefile.sys) cresce no C: quando o ODM usa quase toda a RAM, mesmo que o projeto esteja em outro disco."""
+    sistema = os.environ.get('SystemDrive', 'C:') + os.sep
+    for alvo in dict.fromkeys([pasta_projeto, sistema]):
+        try:
+            if shutil.disk_usage(alvo).free < LIMITE_DISCO_LIVRE:
+                return os.path.splitdrive(os.path.abspath(alvo))[0] or alvo
+        except OSError:
+            continue
+    return None
+
+
+def faltou_memoria(codigo, ultima_linha):
+    """A falha parece falta de memória? O ODM traduz a queda do texrecon (0xC0000409) e outras em
+    "You ran out of memory!"; MemoryError/bad_alloc aparecem em etapas Python e C++."""
+    texto = (ultima_linha or '').lower()
+    return any(t in texto for t in ('out of memory', 'memoryerror', 'bad_alloc', 'cannot allocate memory', 'insufficient memory'))
+
+
 def gravar_json(caminho, dados):
     tmp = caminho + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
@@ -202,6 +222,19 @@ def refazer_mdt(pasta_projeto, pos):
             % (csf['resolution'], res * 100)]
 
 
+def srs_para_laz(epsg, altura_ref):
+    """Sistema de coordenadas gravado no LAS 1.4. Com altura elipsoidal conhecida (RTK sem conversão geoidal)
+    vai o CRS 3D (WKT2: SIRGAS 2000 UTM + altura elipsoidal), que o LAS 1.4 comporta e o PDAL relê como
+    composto; sem referência vertical conhecida fica só o horizontal, sem inventar um datum vertical."""
+    if altura_ref == 'elipsoidal':
+        try:
+            from pyproj import CRS
+            return CRS.from_epsg(epsg).to_3d().to_wkt(version='WKT2_2019')
+        except Exception:  # noqa: BLE001 - sem o 3D ainda se grava o horizontal
+            pass
+    return 'EPSG:%d' % epsg
+
+
 def rotular_sirgas(pasta_projeto, pos):
     """Produtos em SIRGAS 2000 / UTM (referencial oficial do Brasil).
 
@@ -236,8 +269,8 @@ def rotular_sirgas(pasta_projeto, pos):
         if not os.path.exists(laz):
             continue
         tmp = laz + '.sirgas.laz'
-        erro = _pdal(pos, [laz, {'type': 'writers.las', 'filename': tmp, 'a_srs': 'EPSG:%d' % epsg, 'compression': True,
-                                 'forward': 'all', 'minor_version': 4}])
+        erro = _pdal(pos, [laz, {'type': 'writers.las', 'filename': tmp, 'a_srs': srs_para_laz(epsg, pos.get('altura_ref')),
+                                 'compression': True, 'forward': 'all', 'minor_version': 4}])
         if erro:
             msgs.append('não foi possível gravar %s em SIRGAS 2000: %s' % (os.path.basename(laz), erro))
             if os.path.exists(tmp):
@@ -245,6 +278,8 @@ def rotular_sirgas(pasta_projeto, pos):
         else:
             os.replace(tmp, laz)
     msgs.append('produtos (ortomosaico, MDS, MDT e nuvens LAZ) gravados em SIRGAS 2000 / UTM (EPSG:%d), mesmas coordenadas' % epsg)
+    if pos.get('altura_ref') == 'elipsoidal':
+        msgs.append('nuvens LAZ (LAS 1.4) com altura elipsoidal SIRGAS 2000 declarada (RTK das fotos, sem conversão geoidal)')
     return msgs
 
 
@@ -252,7 +287,11 @@ def pos_processar(pasta_projeto, pos):
     """Ajustes depois do ODM. Cada passo é independente: uma falha vira aviso no registro,
     sem derrubar um processamento que já terminou bem."""
     msgs = []
-    # o executor roda fora do win32env.bat do ODM: GDAL, PROJ e PDAL precisam achar os próprios dados
+    # o executor roda fora do win32env.bat do ODM: GDAL, PROJ e PDAL precisam achar os próprios DLLs e dados
+    if os.path.isdir(pos['bin']):
+        os.environ['PATH'] = pos['bin'] + os.pathsep + os.environ.get('PATH', '')
+        if hasattr(os, 'add_dll_directory'):
+            os.add_dll_directory(pos['bin'])
     for var, sub in (('GDAL_DATA', 'gdal'), ('PROJ_LIB', 'proj'), ('PROJ_DATA', 'proj')):
         dados = os.path.join(pos['bin'], 'data', sub)
         if os.path.isdir(dados):
@@ -344,8 +383,48 @@ class LimiteComparacao:
             self.original, self.limite = None, None
 
 
+def rodar_so_pos(pasta_projeto, pedido):
+    """Retomada de um processamento que falhou só nos ajustes finais: o ODM já terminou, então não se
+    roda de novo (--rerun-from não conhece essa etapa); refaz apenas os ajustes."""
+    caminho_status = os.path.join(pasta_projeto, 'studio_status.json')
+    agora = time.time()
+    status = dict(pedido['status_anterior'], estado='rodando', fim=None, erro=None, codigo=0,
+                  executor_pid=os.getpid(), executor_criacao=criacao_processo(os.getpid()),
+                  retomada_de='studio_pos', etapa='studio_pos')
+    status['etapas'] = dict(status.get('etapas') or {}, studio_pos={'inicio': agora, 'fim': None})
+    gravar_json(caminho_status, status)
+    log = open(os.path.join(pasta_projeto, 'processamento.log'), 'a', encoding='utf-8', errors='replace')
+    log.write('\n==== STUDIO %s | retomada só dos ajustes finais (o ODM já havia terminado)\n' % time.strftime('%d/%m/%Y %H:%M:%S'))
+    try:
+        for msg in pos_processar(pasta_projeto, pedido['pos']):
+            log.write('STUDIO: %s\n' % msg)
+        status['etapas']['studio_pos']['fim'] = time.time()
+        status['estado'] = 'concluido'
+        if status.get('cfg'):
+            # o processamento que falhou só no fim não chegou a registrar seus tempos: sem isso a estimativa
+            # não aprende. A retomada dos ajustes mede só ela mesma, então ficam de fora (a texturização
+            # pode incluir pausas manuais e os ajustes finais, a retomada).
+            try:
+                import estimativa
+                reais = {k: v['fim'] - v['inicio'] for k, v in status['etapas'].items()
+                         if v.get('fim') and k not in ('studio_pos', 'mvs_texturing')}
+                estimativa.registrar(status['cfg'], reais)
+            except Exception as e:  # noqa: BLE001
+                log.write('STUDIO: não foi possível registrar os tempos: %s\n' % e)
+    except Exception as e:  # noqa: BLE001 - registrado para a interface
+        log.write('STUDIO: erro nos ajustes finais: %s\n' % e)
+        status['estado'], status['erro'] = 'falhou', str(e)
+    finally:
+        status['fim'] = time.time()
+        gravar_json(caminho_status, status)
+        log.write('==== STUDIO: %s em %s\n' % (status['estado'], time.strftime('%d/%m/%Y %H:%M:%S')))
+        log.close()
+
+
 def rodar(pasta_projeto):
     pedido = json.load(open(os.path.join(pasta_projeto, 'studio_execucao.json'), encoding='utf-8'))
+    if pedido.get('so_pos'):
+        return rodar_so_pos(pasta_projeto, pedido)
     caminho_status = os.path.join(pasta_projeto, 'studio_status.json')
     caminho_cancelar = os.path.join(pasta_projeto, 'studio_cancelar')
     if os.path.exists(caminho_cancelar):
@@ -414,9 +493,11 @@ def rodar(pasta_projeto):
         for bruta in seguir_arquivo(saida_odm, proc):
             if time.time() > proxima_checagem_disco and not disco_cheio.is_set():
                 proxima_checagem_disco = time.time() + 20
-                if shutil.disk_usage(pasta_projeto).free < LIMITE_DISCO_LIVRE:
+                sem_espaco = disco_critico(pasta_projeto)
+                if sem_espaco:
                     # sem espaço o ODM grava arquivos pela metade e este executor não consegue nem registrar o fim
                     disco_cheio.set()
+                    status['disco_sem_espaco'] = sem_espaco
                     subprocess.run([os.path.join(SYSTEM32, 'taskkill.exe'), '/PID', str(proc.pid), '/T', '/F'],
                                    capture_output=True, creationflags=CREATE_NO_WINDOW)
             linha = bruta.decode('utf-8', 'replace').rstrip()
@@ -460,9 +541,19 @@ def rodar(pasta_projeto):
         status['estado'] = 'cancelado' if cancelado.is_set() else ('concluido' if sucesso else 'falhou')
         if disco_cheio.is_set():
             status['erro'] = ('Disco cheio: restam menos de %d GB livres em %s. Libere espaço (ou mova o projeto) e retome.'
-                              % (LIMITE_DISCO_LIVRE // 2**30, os.path.splitdrive(pasta_projeto)[0] or pasta_projeto))
+                              % (LIMITE_DISCO_LIVRE // 2**30, status.get('disco_sem_espaco') or os.path.splitdrive(pasta_projeto)[0]))
+            if str(status.get('disco_sem_espaco', '')).upper() == os.environ.get('SystemDrive', 'C:').upper():
+                status['erro'] += (' No disco do Windows o espaço costuma ser consumido pelo arquivo de paginação (pagefile.sys) '
+                                   'quando a RAM acaba: use uma área de interesse menor ou o perfil Padrão, ou mova o arquivo de paginação '
+                                   'para outro disco.')
         elif not sucesso and not cancelado.is_set():
             status['erro'] = status.get('ultima_linha') or 'O ODM terminou sem concluir.'
+            if faltou_memoria(proc.returncode, status.get('ultima_linha')):
+                import memoria
+                extra = memoria.diagnostico_de_falta(memoria.instantaneo(), memoria.paginacao_configurada(),
+                                                     shutil.disk_usage(os.environ.get('SystemDrive', 'C:') + os.sep).free / 2**30)
+                if extra:
+                    status['erro'] += ' — ' + extra
     except Exception as e:  # noqa: BLE001 - registrado para a interface
         log.write('STUDIO: erro no executor: %s\n' % e)
         status['estado'] = 'falhou'
