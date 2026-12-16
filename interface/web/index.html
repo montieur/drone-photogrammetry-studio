@@ -169,7 +169,7 @@
           <div id="infoTerreno" class="dica"></div>
           <label class="linha-sel">Método do MDT:
             <select id="selMetodoMdt">
-              <option value="csf">Studio — CSF, simulação de tecido (recomendado)</option>
+              <option value="csf">CSF, simulação de tecido (recomendado)</option>
               <option value="odm">ODM — SMRF</option>
             </select></label>
           <div class="dica">O CSF refaz a classificação do solo e o MDT no fim do processamento (cerca de 1 a 2 min). Em área urbana densa o SMRF do ODM costuma deixar quadras inteiras de telhados no MDT; o MDT do ODM fica guardado como <code>dtm_odm.tif</code> para comparação.</div>
@@ -264,6 +264,24 @@
             <div class="acoes esquerda"><button id="btChecagem">Relatório de checagem (PDF)</button><button id="btAbrirChecagem" hidden>Abrir relatório de checagem</button></div>
             <div id="statusChecagem" class="nota"></div>
             <div id="precisao"></div>
+          </div>
+          <div class="caixa"><h2>True ortho (opcional)</h2>
+            <p class="ajuda">Gera um produto à parte, sem substituir o ortomosaico nem os outros resultados. O modo geométrico reprojeta as fotos sobre o MDS.
+              Opcionalmente, o modo híbrido usa a textura ODM em copas verdes altas (um pouco mais suave; a posição dessas copas pode ser menos exata).
+              A opção de fachadas deixa transparente a faixa de paredes quase verticais (inclinação de 80° ou mais e salto de altura de 2 m ou mais) em vez de
+              esticar textura, mas cria contornos transparentes ao longo dos telhados; por isso vem desligada. Onde nenhuma foto cobre
+              uma superfície, a saída fica transparente e vira polígono de baixa confiança.</p>
+            <div class="acoes esquerda sem-margem">
+              <label for="selModoVegetacao">Tratamento de vegetação
+                <select id="selModoVegetacao">
+                  <option value="padrao" selected>True ortho geométrica</option>
+                  <option value="hibrido">Híbrida: suavizar copas com textura ODM</option>
+                </select>
+              </label>
+              <label for="chkFachada"><input type="checkbox" id="chkFachada"> Deixar fachadas verticais transparentes</label>
+              <button class="sec" id="btTrueOrtho">Gerar produto selecionado</button><button id="btTrueOrthoCancelar" hidden>Cancelar</button>
+            </div>
+            <div id="stTrueOrtho" class="nota"></div>
           </div>
           <div class="caixa"><h2>Conferir no ortomosaico</h2>
             <p class="ajuda">Escolha um ponto e clique no centro do alvo no ortomosaico. A diferença para a coordenada medida em campo mostra o erro do produto (para medir de forma independente, use pontos marcados como "checagem").</p>

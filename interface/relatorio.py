@@ -368,7 +368,7 @@ class _PDF(FPDF):
         self.set_auto_page_break(True, 18)
         self.set_margins(16, 22, 16)
         self.capa = True
-        self.rodape = 'Drone Photogrammetry Studio · Relatório de processamento fotogramétrico'
+        self.rodape = 'Relatório de processamento fotogramétrico'
 
     def header(self):
         if self.capa:
@@ -746,7 +746,7 @@ def gerar_checagem(ctx, pasta_saida, logo):
     nomes = list(a['pontos']) if a else []
 
     pdf = _PDF('Relatório de pontos de checagem · %s' % ctx['projeto'], logo)
-    pdf.rodape = 'Drone Photogrammetry Studio · Relatório de pontos de checagem'
+    pdf.rodape = 'Relatório de pontos de checagem'
     pdf.alias_nb_pages()
 
     # capa

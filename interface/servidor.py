@@ -1,11 +1,11 @@
 """
-Interface web para o ODM nativo.
+Interface para o ODM nativo.
 
 Servidor local (127.0.0.1) que conduz o processamento passo a passo:
 projeto -> fotos -> pontos de controle -> parâmetros -> processamento -> resultados.
 
 Roda com o Python do ODM (app\\venv), que já traz exifread, pyproj, PIL e rasterio.
-Inicie pelo arquivo "Abrir Interface.bat".
+Inicie pelo arquivo "Abrir Interface STUDIO.bat".
 """
 import csv
 import ctypes
@@ -146,6 +146,10 @@ PRODUTOS = [
     ('Relatório de qualidade (PDF)', 'odm_report/report.pdf'),
     ('Pontos de controle usados', 'gcp_list.txt'),
     ('Relatório (PDF)', 'relatorio_studio'),
+    ('True ortho (opcional)', 'true_ortho/true_ortho.tif'),
+    ('True ortho: áreas de baixa confiança', 'true_ortho/baixa_confianca.gpkg'),
+    ('True ortho híbrida: vegetação pelo ortomosaico ODM', 'true_ortho_hibrida/true_ortho.tif'),
+    ('True ortho híbrida: áreas de baixa confiança', 'true_ortho_hibrida/baixa_confianca.gpkg'),
 ]
 
 travas = {}
@@ -994,6 +998,27 @@ def _tabela_xlsx(bruto):
     return tabela
 
 
+def codigos_sao_identificadores(regs):
+    """A coluna Código só nomeia o ponto quando distingue um ponto do outro (todos preenchidos e diferentes).
+    Código repetido ('PC' em todas as linhas) é classe do ponto, não identificador: o nome é o da coluna Nome."""
+    codigos = [(r['codigo'] or '').strip().lower() for r in regs]
+    return bool(codigos) and all(codigos) and len(set(codigos)) == len(codigos)
+
+
+# soluções de posicionamento com precisão de centímetros: fixa (RTK/PPK) e PPP (RTX, PPP). As demais (flutuante,
+# simples, DGPS, autônoma, SBAS) e as que não reconheço ficam de fora do ajuste até o usuário confirmar.
+SOLUCAO_PRECISA = re.compile(r'fix|rtk\s*fix|ppk|ppp|rtx|centerpoint', re.I)
+
+
+def papel_inicial(solucao, prec_horizontal):
+    """(papel, motivo) de um ponto recém-importado, pela solução do receptor e pela precisão horizontal informada."""
+    if solucao and not SOLUCAO_PRECISA.search(solucao):
+        return 'ignorar', 'solução %s' % solucao
+    if prec_horizontal is not None and prec_horizontal > 0.10:
+        return 'ignorar', 'precisão horizontal %.2f m' % prec_horizontal
+    return 'controle', ''
+
+
 def _registros_tabela(tabela):
     tabela = [r for r in tabela if any(c.strip() for c in r)]
     if not tabela:
@@ -1277,8 +1302,9 @@ def importar_gcp(projeto, caminho, epsg='auto'):
 
     para_wgs = Transformer.from_crs('EPSG:%d' % epsg_final, 'EPSG:4326', always_xy=True)
     pontos, usados = [], set()
+    codigos_identificam = codigos_sao_identificadores(regs)
     for r in regs:
-        rotulo = r['codigo'] if r['codigo'] and r['codigo'].lower() != r['nome'].lower() and len(r['codigo']) <= 12 else r['nome']
+        rotulo = r['codigo'] if codigos_identificam and r['codigo'].lower() != r['nome'].lower() and len(r['codigo']) <= 12 else r['nome']
         base, k = rotulo, 2
         while rotulo in usados:
             rotulo = '%s_%d' % (base, k)
@@ -1286,11 +1312,7 @@ def importar_gcp(projeto, caminho, epsg='auto'):
         usados.add(rotulo)
         pe, pn, pv = r['prec']
         ph = math.hypot(pe, pn) if pe is not None and pn is not None else None
-        papel, motivo = 'controle', ''
-        if r['solucao'] and not re.search(r'fix', r['solucao'], re.I):
-            papel, motivo = 'ignorar', 'solução %s' % r['solucao']
-        elif ph is not None and ph > 0.10:
-            papel, motivo = 'ignorar', 'precisão horizontal %.2f m' % ph
+        papel, motivo = papel_inicial(r['solucao'], ph)
         lon, lat = para_wgs.transform(r['x'], r['y'])
         pontos.append({'nome': rotulo, 'nome_original': r['nome'], 'E': r['x'], 'N': r['y'], 'H': r['z'],
                        'lat': lat, 'lon': lon, 'prec_h': ph, 'prec_v': pv, 'solucao': r['solucao'],
@@ -1922,7 +1944,8 @@ def iniciar_processamento(projeto, parametros):
     # pontos de controle (só marcações em fotos que serão usadas)
     gcp = pasta(projeto, 'gcp_list.txt')
     n_gcp = 0
-    if par.get('usar_gcp') and estado['pontos']:
+    # só pontos de checagem (ou ignorados) = nada a ajustar: processa sem controle em vez de exigir 3 marcações
+    if par.get('usar_gcp') and any(p['papel'] == 'controle' for p in estado['pontos']):
         fora = set(excluir)
         dentro_roi = pontos_na_roi(estado) if usar_roi else {p['nome'] for p in estado['pontos']}
         est_gcp = dict(estado, marcas={k: [m for m in v if m['foto'] not in fora]
@@ -2215,7 +2238,7 @@ def verificar_maquina():
     except OSError:
         versao_odm = '?'
     item('ok' if odm else 'erro', 'OpenDroneMap', ('instalado (versão %s)' % versao_odm) if odm else
-         'não instalado: feche e abra o Drone Photogrammetry Studio para instalar, ou rode instalar_odm.ps1')
+         'não instalado: feche e abra o Fotogrametria para instalar, ou rode instalar_odm.ps1')
     nucleos = os.cpu_count() or 0
     item('ok' if nucleos >= 8 else 'aviso', 'Processador', '%d threads%s' % (nucleos, '' if nucleos >= 8 else ' — processamentos vão demorar mais'))
     ram = s['ram_total_gb']
@@ -2250,7 +2273,7 @@ def checar_atualizacao():
     internet: responde sem aviso, sem erro."""
     if time.time() - _atualizacao['t'] < 6 * 3600 and _atualizacao['v'] is not None:
         return _atualizacao['v']
-    repo = _ler_config().get('repositorio') or 'montieur/drone-photogrammetry-studio'
+    repo = _ler_config().get('repositorio') or 'montieur/studio-fotogrametria-instalador'
     local = versao_local()
     r = {'local': local, 'disponivel': False}
     try:
@@ -2671,7 +2694,7 @@ def resumo_checagem(estado):
             'rmse_planimetrico': math.hypot(rE, rN)}
 
 
-# ---------------------------------------------------------------- relatório (PDF)
+# ---------------------------------------------------------------- relatório STUDIO (PDF)
 
 def contexto_relatorio(projeto):
     import rasterio
@@ -2800,6 +2823,82 @@ def precisao(projeto, calcular=False):
     if t.get('precisao') and t['precisao'].poll() not in (None, 0):
         erro = t['precisao'].stderr.read().decode('utf-8', 'replace')[-400:] if t['precisao'].stderr else 'falhou'
     return {'disponivel': True, 'valido': valido, 'rodando': rodando, 'erro': erro, 'resultado': atual}
+
+
+def _epsg_orto_projetado_em_metros(crs):
+    """Retorna o EPSG que realmente define a grade da ortofoto, se for métrico."""
+    if crs is None or not crs.is_projected:
+        return None
+    try:
+        epsg = crs.to_epsg()
+        fator_unidade = crs.linear_units_factor[1]
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if epsg is None or not math.isclose(float(fator_unidade), 1.0, rel_tol=0.0, abs_tol=1e-9):
+        return None
+    return int(epsg)
+
+
+def true_ortho(projeto, acao=None, modo_vegetacao='padrao', fachada_transparente=False):
+    """Gera True Ortho geométrica ou uma saída híbrida que reutiliza textura ODM nas copas altas."""
+    import true_ortho as to
+    if modo_vegetacao not in ('padrao', 'hibrido'):
+        return {'disponivel': True, 'rodando': False, 'erro': 'Modo de vegetação inválido.', 'status': None}
+    base = pasta(projeto)
+    if not os.path.exists(pasta(projeto, 'opensfm', 'reconstruction.topocentric.json')) or \
+            not os.path.exists(pasta(projeto, 'odm_orthophoto', 'odm_orthophoto.tif')):
+        return {'disponivel': False}
+    t = trabalho(projeto)
+    proc = t.get('trueortho')
+    rodando = bool(proc and proc.poll() is None)
+    modo_rodando = t.get('trueortho_modo', 'padrao')
+    if acao == 'cancelar' and rodando:
+        sufixo = '_hibrida' if modo_rodando == 'hibrido' else ''
+        open(os.path.join(base, to.ARQ_CANCELAR + sufixo), 'w').close()
+    if acao == 'iniciar' and not rodando:
+        if (status_execucao(projeto) or {}).get('estado') in ('preparando', 'rodando'):
+            return {'disponivel': True, 'rodando': False, 'erro': 'Espere o processamento do projeto terminar.', 'status': None}
+        try:
+            import rasterio
+            with rasterio.open(pasta(projeto, 'odm_orthophoto', 'odm_orthophoto.tif')) as orto:
+                epsg = _epsg_orto_projetado_em_metros(orto.crs)
+        except Exception as e:  # falha de leitura da própria grade de entrada
+            return {'disponivel': True, 'rodando': False,
+                    'erro': 'Não foi possível ler o CRS da ortofoto: %s' % e, 'status': None}
+        if not epsg:
+            return {'disponivel': True, 'rodando': False,
+                    'erro': 'A ortofoto precisa declarar um EPSG projetado em metros.', 'status': None}
+        binodm = os.path.join(APP, 'SuperBuild', 'install', 'bin')
+        env = dict(os.environ, PROJ_LIB=os.path.join(binodm, 'data', 'proj'), PROJ_DATA=os.path.join(binodm, 'data', 'proj'),
+                   PATH=binodm + os.pathsep + os.environ.get('PATH', ''))
+        sufixo = '_hibrida' if modo_vegetacao == 'hibrido' else ''
+        arquivo_status = to.ARQ_STATUS.replace('.json', sufixo + '.json')
+        arquivo_cancelar = to.ARQ_CANCELAR + sufixo
+        for f in (arquivo_status, arquivo_cancelar):
+            try:
+                os.remove(os.path.join(base, f))
+            except OSError:
+                pass
+        t['trueortho_modo'] = modo_vegetacao
+        t['trueortho'] = subprocess.Popen([sys.executable, os.path.join(AQUI, 'true_ortho.py'), base, str(epsg),
+                                           '3', '1', '-', '-', modo_vegetacao] +
+                                          (['fachada'] if fachada_transparente else []), env=env,
+                                          creationflags=0x08000000, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        proc = t['trueortho']
+        rodando = True
+    modo_status = modo_rodando if rodando else modo_vegetacao
+    sufixo_status = '_hibrida' if modo_status == 'hibrido' else ''
+    arquivo_status = to.ARQ_STATUS.replace('.json', sufixo_status + '.json')
+    status = _ler_json(os.path.join(base, arquivo_status), None)
+    erro = None
+    if proc and not rodando and modo_rodando == modo_status and proc.poll() not in (None, 0):
+        erro = proc.stderr.read().decode('utf-8', 'replace')[-400:] if proc.stderr else 'falhou'
+    elif status and status.get('estado') in ('preparando', 'rodando') and not rodando:
+        erro = 'O processo terminou sem concluir (interrompido). Gere de novo.'  # morreu junto com o servidor, por exemplo
+    pasta_saida = 'true_ortho_hibrida' if modo_status == 'hibrido' else 'true_ortho'
+    return {'disponivel': True, 'rodando': rodando, 'erro': erro, 'status': status,
+            'modoVegetacao': modo_status, 'produto': pasta_saida + '/true_ortho.tif',
+            'existe': os.path.exists(pasta(projeto, pasta_saida, 'true_ortho.tif'))}
 
 
 def gerar_relatorio(projeto):
@@ -3028,6 +3127,8 @@ class Manipulador(BaseHTTPRequestHandler):
                 return self._enviar(200, resultados(prj))
             if acao == 'precisao':
                 return self._enviar(200, precisao(prj))
+            if acao == 'trueortho':
+                return self._enviar(200, true_ortho(prj, modo_vegetacao=q.get('modo', 'padrao')))
             if acao == 'orto/preview.png':
                 return self._enviar(200, preview_orto(prj), 'image/png')
             if acao == 'orto/recorte':
@@ -3081,6 +3182,9 @@ class Manipulador(BaseHTTPRequestHandler):
                 return self._enviar(200, {'trabalho': gerar_checagem(prj)})
             if acao == 'precisao':
                 return self._enviar(200, precisao(prj, calcular=True))
+            if acao in ('trueortho/iniciar', 'trueortho/cancelar'):
+                return self._enviar(200, true_ortho(prj, acao.split('/')[1], d.get('modoVegetacao', 'padrao'),
+                                                    bool(d.get('fachadaTransparente'))))
             if acao == 'renomear':
                 return self._enviar(200, renomear_projeto(prj, d.get('novo')))
             if acao == 'mover':

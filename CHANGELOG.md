@@ -4,16 +4,50 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); 
 
 ## [Não lançado]
 
+Alterações depois da 1.3.0 (a versão publicada continua sendo a 1.3.0; o 1.3.x ou 1.4.0 só sai depois do teste com voo RTK).
+
 ### Adicionado
-- **True ortho opcional** (módulo `true_ortho.py`, ainda sem botão na interface): monta o ortomosaico célula a célula com a foto que de fato enxerga cada ponto (visibilidade por z-buffer com as poses do OpenSfM), sobre o MDS com as bordas dos prédios afiadas só onde há prédio. Vazios pequenos são preenchidos; os grandes ficam transparentes e viram polígonos de baixa confiança. Roda à parte, sobre um projeto concluído, e não altera os produtos do ODM.
-- **Diagnóstico de memória**: a verificação da máquina e a estimativa avisam quando o arquivo de paginação configurado não está ativo, quando a memória virtual é baixa ou quando o disco do Windows está apertado; se o ODM cair por falta de memória, o erro explica a causa.
-- **Altura elipsoidal declarada nas nuvens LAS 1.4** quando as alturas vêm só do RTK das fotos (sem pontos de controle nem ondulação geoidal informada).
-- **Opção experimental de ortomosaico pela malha 3D** (desligada, marcada como não recomendada: em testes abriu vazios ao longo das paredes).
+- **True ortho (opcional)**, passo 6: refaz o ortomosaico escolhendo, para cada célula, a foto que a enxerga (z-buffer de
+  visibilidade sobre o MDS, com bordas de edificação afiadas), em processo à parte sobre o projeto concluído, sem alterar
+  os produtos do ODM. Vazios pequenos e finos são preenchidos pela vizinhança; vazios grandes ficam transparentes e viram
+  polígonos de baixa confiança (`baixa_confianca.gpkg`).
+  - Foto dominante da vizinhança (7 × 7) contra faixas de outra foto na borda dos telhados.
+  - Suavização do serrilhado das bordas de edificação e equalização de exposição pelo ortomosaico do ODM.
+  - Mapas de diagnóstico por célula: foto de origem (`fonte_foto.tif` e `.json`) e ângulo de visada (`angulo_foto.tif`).
+  - Processar só uma janela do projeto (amostras), sem tocar no resultado completo.
+  - Contorno retilíneo de edificações: experimental e **desligado** por padrão (não melhorou a retilinearidade medida).
+  - **Modo híbrido de vegetação** (opcional, desligado): copas altas e verdes usam a textura do ortomosaico do ODM.
+  - **Fachadas verticais transparentes** (opcional): deixa sem dado a faixa de paredes quase verticais; cria contornos
+    transparentes ao longo dos telhados.
+  - O EPSG vem da própria ortofoto (só aceita projetada em metros), e não do projeto.
+- **Ortomosaico pela malha 3D completa** (`--use-3dmesh`), marcado como não recomendado após teste.
+- **Memória virtual:** aviso antes de processar quando a memória virtual livre é baixa e diagnóstico de arquivo de
+  paginação inativo.
+- **Nuvens LAS 1.4** declaram a altura elipsoidal SIRGAS 2000.
+- A interface não mostra mais o desenho que o ODM imprime ao terminar.
 
 ### Corrigido
-- Retomar só os ajustes finais quando o ODM já havia terminado, vigiar o disco do sistema e registrar os tempos para a estimativa.
-- O botão do relatório de checagem chamava a rota que registra marcação de ponto.
-- A tela de acompanhamento não mostra mais o desenho que o ODM imprime ao terminar.
+- Importação de pontos RTX, nome do ponto pelo identificador, só pontos de checagem sem exigir controle e leitura do EXIF
+  da Mavic 3E.
+- Botão do relatório de checagem chamava a rota que registra marcação de ponto.
+- O processamento sobrevive à morte do executor e avisa quando o disco enche; retomar refaz só os ajustes finais, com
+  vigia do disco do sistema e registro de tempos.
+- True ortho: resultado anterior aberto no QGIS não derruba mais o fim do processamento (o resultado completo fica
+  gravado ao lado, com aviso).
+
+### Medido
+- Em um voo real (Mavic 3E, sem RTK), a retilinearidade de arestas de edificação do true ortho (mediana de 1,85 cm)
+  não melhorou em relação à do ODM (1,20 cm). O ganho é visual: sem halo nas copas e sem telhado estourado.
+- A validação do domínio da lente Brown, proposta por uma análise externa, afetou 0,0016% das células e foi descartada.
+- Precisão do alinhamento em um voo real (628 fotos, sem RTK, 5 pontos RTX; só alinhamento, 2 pontos de
+  checagem marcados à mão com cerca de 2 px de incerteza; indicativo, não formal):
+  - Controles C1–C3, checagem C4 e C5: EMQ planimétrico 7,5 cm (CE90 8,9 cm); altura +0,93 e +0,80 m (EMQ 0,87 m).
+    Sem pontos de controle o erro planimétrico era de cerca de 4,8 m.
+  - Controles C2–C4, checagem C1 e C5: EMQ planimétrico 5,0 cm (CE90 6,1 cm); altura −0,86 e −0,57 m (EMQ 0,73 m).
+  - O sinal do erro de altura inverteu quando os controles mudaram, nas duas configurações com os pontos de checagem
+    fora do polígono dos controles: indica deformação vertical do modelo (cerca de 1 m a algumas centenas de metros dos
+    controles), não deslocamento fixo da referência de altura. Marcar mais fotos em ângulos abertos (até 64°) não
+    alterou o resultado. Recomendação: pontos de controle nas bordas da área; sem RTK, a altura só vale perto deles.
 
 ## [1.3.0] — 2026-11-29
 
@@ -108,7 +142,9 @@ Ajustes a partir de um processamento real de 412 fotos (Mavic 3E) que levou 16 h
 ## [1.1.1] — 2026-10-14
 
 ### Alterado
-- Instaladores publicados nas Releases do repositório; o aviso de versão nova e os links de download apontam para elas.
+- Instaladores publicados no repositório público **montieur/studio-fotogrametria-instalador** (sem código nem prints);
+  o código continua em repositório privado.
+- O aviso de versão nova e os links de download apontam para o repositório público de instaladores.
 - Exemplos e textos distribuídos com o programa usam nomes genéricos, sem dados de projetos de clientes.
 
 ### Adicionado
@@ -117,7 +153,7 @@ Ajustes a partir de um processamento real de 412 fotos (Mavic 3E) que levou 16 h
 ## [1.1.0] — 2026-10-14
 
 ### Adicionado
-- **Instalador `Drone-Photogrammetry-Studio-Setup.exe`** (Inno Setup): assistente em português, instala por usuário sem pedir
+- **Instalador `STUDIO-Fotogrametria-Setup.exe`** (Inno Setup): assistente em português, instala por usuário sem pedir
   administrador, atalhos no menu Iniciar e na Área de Trabalho, registro em "Aplicativos" com desinstalador
   (remove programa e ODM, mantém os projetos), instalação silenciosa com `/PROJETOS=` e `/TASKS=`.
 - **Pasta dos projetos escolhida na instalação** (sugere o disco com mais espaço livre; avisa espaço insuficiente e
@@ -180,7 +216,7 @@ Primeira versão publicada.
 - Desfazer/refazer, edição, criação e exclusão de pontos; exportação de gcp_list e CSV.
 - Filtro de pontos e fotos pela área de interesse nos passos seguintes.
 - Zoom até o nível 24 e ortomosaico em resolução total por tiles.
-- Relatório PDF com sobreposição, MDS/MDT, precisão e classificação PEC-PCD.
+- Relatório PDF STUDIO com sobreposição, MDS/MDT, precisão e classificação PEC-PCD.
 - Escolha de pasta/fotos/arquivo pela janela nativa do Windows.
 
 ## [0.4.0] — 2026-10-14
@@ -198,8 +234,8 @@ Primeira versão publicada.
 ## [0.3.0] — 2026-10-14
 
 ### Adicionado
-- Identidade visual (logo e paleta #029cfe, #28b0e5, #6cd8b6, #90ec9e).
-- `Drone Photogrammetry Studio.exe`: lançador sem console, ícone na bandeja, instância única.
+- Identidade visual STUDIO (logo e paleta #029cfe, #28b0e5, #6cd8b6, #90ec9e).
+- `STUDIO Fotogrametria.exe`: lançador sem console, ícone na bandeja, instância única.
 
 ## [0.2.0] — 2026-10-14
 

@@ -1270,6 +1270,7 @@ async function mostrarResultados() {
   if (r.limites && usaveis.length) conferir(usaveis[0].nome);
   tabelaConferir(r.checagem, rc, r.pontos);
   carregarPrecisao(false);
+  carregarTrueOrtho();
 }
 
 function conferir(nome) {
@@ -1333,6 +1334,46 @@ async function carregarPrecisao(calcular) {
   if (r.rodando) setTimeout(() => carregarPrecisao(false), 3000);
 }
 $('#btPrecisao').onclick = () => carregarPrecisao(true);
+
+let temporizadorTrueOrtho = null;
+async function carregarTrueOrtho(acao) {
+  clearTimeout(temporizadorTrueOrtho);
+  const modoVegetacao = $('#selModoVegetacao')?.value || 'padrao';
+  let r;
+  const caminho = acao ? prj('trueortho/' + acao) : prj('trueortho', 'modo=' + encodeURIComponent(modoVegetacao));
+  const fachadaTransparente = !!$('#chkFachada')?.checked;
+  try { r = await api(caminho, acao ? { modoVegetacao, fachadaTransparente } : undefined); } catch (e) { $('#stTrueOrtho').textContent = e.message; return; }
+  const bt = $('#btTrueOrtho');
+  if (!r.disponivel) { $('#stTrueOrtho').textContent = 'Disponível depois do processamento.'; bt.disabled = true; $('#btTrueOrthoCancelar').hidden = true; return; }
+  const s = r.status || {};
+  if (r.rodando && r.modoVegetacao) $('#selModoVegetacao').value = r.modoVegetacao;
+  bt.disabled = r.rodando;
+  $('#selModoVegetacao').disabled = r.rodando;
+  $('#chkFachada').disabled = r.rodando;
+  bt.textContent = r.existe ? 'Gerar de novo' : 'Gerar produto selecionado';
+  $('#btTrueOrthoCancelar').hidden = !r.rodando;
+  let txt = '';
+  if (r.erro) txt = `<span class="erro">${esc(r.erro)}</span>`;
+  else if (r.rodando) {
+    const pct = s.blocos_total ? Math.round(100 * s.blocos_feitos / s.blocos_total) : 0;
+    const modo = s.modo_vegetacao === 'hibrido' ? 'True Ortho híbrida' : 'True Ortho geométrica';
+    txt = `${modo}: ${pct}% (${s.blocos_feitos || 0} de ${s.blocos_total || '?'} blocos, ${fmt((s.decorrido || 0) / 60, 1)} min)`;
+  } else if (s.estado === 'cancelado') txt = r.existe ? 'Cancelado; o true ortho anterior foi mantido.' : 'Cancelado; nada foi gravado.';
+  else if (s.estado === 'concluido') {
+    const fachadas = s.pct_fachada > 0
+      ? ` Faixas de fachadas quase verticais transparentes: ${fmt(s.pct_fachada, 2)}%.` : '';
+    const hibrido = s.modo_vegetacao === 'hibrido'
+      ? ` Textura ODM aplicada em ${fmt(s.pct_hibrido, 2)}% das células, nas copas classificadas como vegetação alta.` : '';
+    txt = `<span class="ok">Concluído em ${fmt(s.decorrido / 60, 1)} min.</span> Sem foto (transparente): ${fmt(s.pct_sem_foto, 2)}% da área em ` +
+      `${s.poligonos} polígonos de baixa confiança; ${fmt(s.pct_preenchido, 2)}% eram vazios pequenos e foram preenchidos pela vizinhança. ` +
+      `${fachadas}${hibrido} Arquivo em <code>${esc(r.produto || 'true_ortho/true_ortho.tif')}</code> (veja em Produtos).`;
+  }
+  $('#stTrueOrtho').innerHTML = txt;
+  if (r.rodando) temporizadorTrueOrtho = setTimeout(() => carregarTrueOrtho(), 3000);
+}
+$('#btTrueOrtho').onclick = () => carregarTrueOrtho('iniciar');
+$('#btTrueOrthoCancelar').onclick = () => carregarTrueOrtho('cancelar');
+$('#selModoVegetacao').onchange = () => carregarTrueOrtho();
 
 function tabelaConferir(ch, rc, pontos) {
   const papel = Object.fromEntries(pontos.map((p) => [p.nome, p.papel]));

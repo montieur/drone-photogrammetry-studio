@@ -1,5 +1,5 @@
 """
-Executor de processamento.
+Executor de processamento STUDIO.
 
 Roda o ODM de forma independente da interface: fechar o navegador, a interface ou o
 programa da bandeja não interrompe o processamento. Tudo o que acontece fica gravado
@@ -65,6 +65,26 @@ def gravar_json(caminho, dados):
             return
         except PermissionError:
             time.sleep(0.05)
+
+
+def instalar_protecoes_odm(app):
+    """Copia odm_compat/sitecustomize.py para app/venv (idempotente; só este arquivo nosso, nada do ODM é editado).
+    Devolve True se instalou ou atualizou."""
+    origem = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'odm_compat', 'sitecustomize.py')
+    destino = os.path.join(app, 'venv', 'sitecustomize.py')
+    if not os.path.isdir(os.path.dirname(destino)) or not os.path.exists(origem):
+        return False
+    with open(origem, 'rb') as f:
+        novo = f.read()
+    try:
+        with open(destino, 'rb') as f:
+            if f.read() == novo:
+                return False
+    except OSError:
+        pass
+    with open(destino, 'wb') as f:
+        f.write(novo)
+    return True
 
 
 def criacao_processo(pid):
@@ -457,6 +477,8 @@ def rodar(pasta_projeto):
 
         # No Windows o os.environ do Python guarda os nomes em maiúsculas: comparar assim.
         # NoDefaultCurrentDirectoryInExePath impediria os .bat do ODM de acharem uns aos outros.
+        if instalar_protecoes_odm(pedido['app']):
+            log.write('STUDIO: proteções para o Python do ODM instaladas (leitura de EXIF da DJI Mavic 3E)\n')
         remover = {'NODEFAULTCURRENTDIRECTORYINEXEPATH', '_OLD_VIRTUAL_PATH', '_OLD_VIRTUAL_PROMPT',
                    'VIRTUAL_ENV', 'PYTHONPATH', 'PYENVCFG'}
         env = {k: v for k, v in os.environ.items() if k.upper() not in remover}
