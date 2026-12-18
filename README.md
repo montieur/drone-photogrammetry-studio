@@ -178,6 +178,7 @@ docs/        manual, arquitetura, notas de engenharia, capturas de tela (e scrip
 - Só Windows (usa o ODM nativo do Windows e APIs do sistema para a bandeja, a lixeira e o bloqueio de suspensão).
 - O plano de bordas foi validado num voo de 20 fotos e 100 MP; malhas acima de 1,5 milhão de vértices em voos de centenas de fotos ainda não foram testadas.
 - Se os deslocamentos da antena RTK no arquivo `.MRK` devem ser aplicados continua em aberto (falta um ponto de checagem independente).
+- Sem RTK, a altitude só é confiável perto dos pontos de controle. Num voo real (Mavic 3E, só o alinhamento das câmeras), a planimetria dos pontos de checagem ficou entre 5 e 8 cm (EMQ), mas a altura errou entre 0,6 e 0,9 m e trocou de sinal quando mudou a escolha dos controles: o modelo se deforma na vertical fora do polígono formado por eles. Recomendação: distribuir os controles pelas bordas da área. São apenas 2 pontos de checagem por configuração, e a marcação manual tem cerca de 2 px de incerteza; é uma medida indicativa, não uma classificação.
 - Os pesos dos pontos de controle são os padrões do ODM/OpenSfM; uma primeira tentativa de ajustá-los foi inconclusiva e não foi incluída.
 - O servidor escuta apenas em `127.0.0.1` e não tem autenticação, de propósito (ferramenta de uso individual no computador).
 
